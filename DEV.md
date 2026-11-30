@@ -286,6 +286,9 @@ entries instead of adding them.
 The release workflow serializes preparation, publication, and recovery in one
 non-cancelling queue. On a push to `main`, it checks the previous release's
 completion before running `trellis release pr --base main --branch release/next`.
+The push for the latest release merge does no work. Its merged-PR event handles
+publication, regardless of which event runs first. Later pushes and manual
+preparation still reject an incomplete release.
 Preparation, publication, and tagging call Trellis directly. The GitHub helper
 only selects trusted release revisions and tracks publication/recovery state.
 Trellis updates the release PR with the version in `gleam.toml`, new sections
