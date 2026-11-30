@@ -87,6 +87,9 @@ Release CI qualifies the exact merge SHA and all five native targets before Hex
 publication, then creates tags/GitHub Releases. Never bypass a failed native proof.
 Use `just release-recover <pr-number>` for incomplete publication; do not tag
 current main as a recovery shortcut or change repository secrets/settings.
+Route preparation and publication with workflow job conditions and `needs`.
+Keep `release.cjs` limited to cross-run recovery policy and original SBOM evidence;
+it must not dispatch workflow events or wrap Trellis commands.
 
 `just build` and `just build-strict` generate separate Gleam and Rust CycloneDX
 JSON SBOMs with the pinned native licence_audit and Syft tools. They are

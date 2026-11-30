@@ -79,32 +79,28 @@ async function validateArtifact(github, context, marker) {
   }
 }
 
-async function releaseState(github, context) {
+async function releaseState(github, context, sha) {
   const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, {
-    ...context.repo, ref: context.sha,
+    ...context.repo, ref: sha,
   });
+  const complete = statuses.find(item => item.context === STATUS)?.state === "success";
+  if (complete && !await releaseTag(github, context.repo, await releaseVersion(github, context.repo, sha))) {
+    throw new Error("Completed release is missing its tag.");
+  }
   return {
-    complete: statuses.find(item => item.context === STATUS)?.state === "success",
+    complete,
     canonical: qualificationMarker(statuses, context),
   };
 }
 
-async function latestRelease(github, repo, requested) {
+async function latestRelease(github, repo) {
   const closed = await github.paginate(github.rest.pulls.list, {
     ...repo, state: "closed", base: BASE, sort: "updated", direction: "desc",
   });
-  const latest = closed.filter(pr => pr.merged_at && sameRelease(pr, repo))
+  const pr = closed.filter(pr => pr.merged_at && sameRelease(pr, repo))
     .sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))[0];
-  if (requested && latest?.number !== requested.number) {
-    throw new Error("A newer release exists; cannot recover a superseded release.");
-  }
-  if (!latest) return null;
-  const pr = requested || (await github.rest.pulls.get({
-    ...repo, pull_number: latest.number,
-  })).data;
-  if (!pr.merged || !sameRelease(pr, repo) || !SHA.test(pr.merge_commit_sha || "")) {
-    throw new Error("Invalid release merge.");
-  }
+  if (!pr) return null;
+  if (!SHA.test(pr.merge_commit_sha || "")) throw new Error("Invalid release merge.");
   const comparison = (await github.rest.repos.compareCommitsWithBasehead({
     ...repo, basehead: `${pr.merge_commit_sha}...${BASE}`,
   })).data;
@@ -114,70 +110,25 @@ async function latestRelease(github, repo, requested) {
   return pr;
 }
 
-async function selectRelease({ github, context }) {
-  const repo = context.repo;
-  const manual = context.eventName === "workflow_dispatch";
-  const inputs = context.payload.inputs || {};
-  const recover = manual && inputs.operation === "recover";
-  if (!["push", "pull_request", "workflow_dispatch"].includes(context.eventName)) {
-    throw new Error("Unsupported release event.");
+async function beginPublication({ github, context, number, expectedSha }) {
+  if (!/^[1-9]\d*$/.test(String(number)) || !Number.isSafeInteger(Number(number))) {
+    throw new Error("Recovery requires a merged release PR number.");
   }
-  if (context.eventName !== "pull_request" && context.ref !== `refs/heads/${BASE}`) {
-    throw new Error("Run release operations from main.");
+  const pr = await latestRelease(github, context.repo);
+  if (!pr || String(pr.number) !== String(number)) {
+    throw new Error("Only the latest merged release PR can publish; cannot recover a superseded release.");
   }
-  if (manual) {
-    if (!["prepare", "recover"].includes(inputs.operation)) throw new Error("Invalid operation.");
-    if (recover && (inputs.pre || inputs.version || inputs.replace === "true")) {
-      throw new Error("Recovery cannot change release intent.");
-    }
-    if (!recover) {
-      if (inputs.pr_number) throw new Error("A PR number is only used for recovery.");
-      if (inputs.replace === "true" && !inputs.pre && !inputs.version) {
-        throw new Error("Replacing release intent requires an explicit pre or version.");
-      }
-    }
-  }
-  let requested;
-  if (context.eventName === "pull_request") {
-    const event = context.payload.pull_request;
-    if (context.payload.action !== "closed" || !event?.merged || !sameRelease(event, repo)) {
-      return {};
-    }
-    requested = (await github.rest.pulls.get({ ...repo, pull_number: event.number })).data;
-    if (!requested.merged || !sameRelease(requested, repo)
-        || requested.merge_commit_sha !== event.merge_commit_sha) {
-      throw new Error("Release event does not match current merged PR state.");
-    }
-  } else if (recover) {
-    if (!/^[1-9]\d*$/.test(inputs.pr_number || "") || !Number.isSafeInteger(Number(inputs.pr_number))) {
-      throw new Error("Recovery requires a merged release PR number.");
-    }
-    requested = (await github.rest.pulls.get({
-      ...repo, pull_number: Number(inputs.pr_number),
-    })).data;
-    if (!requested.merged || !sameRelease(requested, repo)) {
-      throw new Error("Recovery requires a same-repository merged release PR into main.");
-    }
-  }
-  const pr = await latestRelease(github, repo, requested);
-  if (!pr) return { prepare: "true" };
   const sha = pr.merge_commit_sha;
-  // The merged-PR event handles publication; its companion push has no work.
-  if (context.eventName === "push" && context.sha === sha) return {};
-  const version = await releaseVersion(github, repo, sha);
-  const tag = await releaseTag(github, repo, version);
-  const { complete, canonical } = await releaseState(github, { ...context, sha });
-  if (complete) {
-    if (!tag) throw new Error("Completed release is missing its tag.");
-    return requested ? {} : { prepare: "true" };
-  }
-  if (!requested) {
-    throw new Error(`Release PR #${pr.number} is incomplete; recover that PR before preparing another.`);
-  }
+  if (expectedSha && expectedSha !== sha) throw new Error("Release event does not match current merged PR state.");
+  const { complete, canonical } = await releaseState(github, context, sha);
+  if (complete) return {};
+  const version = await releaseVersion(github, context.repo, sha);
   if (canonical) await validateArtifact(github, context, canonical);
-  else if (tag) throw new Error("Already-tagged recovery is missing original SBOM qualification evidence.");
+  else if (await releaseTag(github, context.repo, version)) {
+    throw new Error("Already-tagged recovery is missing original SBOM qualification evidence.");
+  }
   await github.rest.repos.createCommitStatus({
-    ...repo, sha, context: STATUS, state: "pending",
+    ...context.repo, sha, context: STATUS, state: "pending",
     description: "Qualifying and publishing the approved release merge",
   });
   return {
@@ -188,7 +139,7 @@ async function selectRelease({ github, context }) {
 
 async function recordQualification({ github, context, sha, id, digest, fetch = globalThis.fetch }) {
   if (!SHA.test(sha)) throw new Error("Invalid qualification revision.");
-  const { complete, canonical } = await releaseState(github, { ...context, sha });
+  const { complete, canonical } = await releaseState(github, context, sha);
   if (complete) throw new Error("Release already completed during qualification.");
   if (canonical) {
     await validateArtifact(github, context, canonical);
@@ -217,26 +168,17 @@ async function recordQualification({ github, context, sha, id, digest, fetch = g
   return { id, digest };
 }
 
-async function recordOutcome({ github, context, sha, qualification, publication }) {
-  if (!SHA.test(sha)) throw new Error("Invalid completion revision.");
-  const complete = qualification === "success" && publication === "success";
-  await github.rest.repos.createCommitStatus({
-    ...context.repo, sha, context: STATUS, state: complete ? "success" : "failure",
-    description: complete ? "Hex, tags, and SBOM attachments complete" : "Recover the original release PR",
-  });
-}
-
 async function verifyRelease({ github, context, sha, number, id, digest }) {
   if (!SHA.test(sha)) throw new Error("Invalid publication revision.");
   const pr = await latestRelease(github, context.repo);
   if (pr?.merge_commit_sha !== sha || String(pr.number) !== number) {
     throw new Error("Release selection changed; do not publish or tag.");
   }
-  const { complete, canonical } = await releaseState(github, { ...context, sha });
+  const { complete, canonical } = await releaseState(github, context, sha);
   if (complete || !canonical || canonical.id !== id || canonical.digest !== digest) {
     throw new Error("Release completion or original SBOM qualification changed; do not publish.");
   }
   await validateArtifact(github, context, canonical);
 }
 
-module.exports = { selectRelease, verifyRelease, recordOutcome, recordQualification };
+module.exports = { latestRelease, releaseState, beginPublication, verifyRelease, recordQualification };

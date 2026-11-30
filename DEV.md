@@ -288,8 +288,9 @@ completion before running `trellis release pr --base main --branch release/next`
 The push for the latest release merge does no work. Its merged-PR event handles
 publication, regardless of which event runs first. Later pushes and manual
 preparation still reject an incomplete release.
-Preparation, publication, and tagging call Trellis directly. The GitHub helper
-only selects trusted release revisions and tracks publication/recovery state.
+Workflow job conditions route preparation and publication to separate jobs,
+which call Trellis directly. `.github/scripts/release.cjs` checks cross-run
+release state and original SBOM evidence; it does not dispatch workflow events.
 Trellis updates the release PR with the version in `gleam.toml`, new sections
 in `.changes/slate/`, and the generated `CHANGELOG.md`. It removes the
 fragments it has consumed. Trellis stores pending release intent in
@@ -466,8 +467,8 @@ Recovery reruns qualification at that revision, skips an already published Hex
 version, and reconciles tags/releases and the original SBOM assets. It records
 completion only after Hex, tagging, and both matching attachments succeed.
 Completed recovery requests do not publish or prepare again.
-The helper reserves publication once, and rechecks the latest trusted merge,
-main ancestry, completion state, and canonical evidence before Hex publication.
+The publication job reserves its revision once. The helper rechecks the latest
+trusted merge, main ancestry, completion state, and canonical evidence before Hex publication.
 Qualification recording does not select or reserve the release again.
 API/authentication failures block the operation instead of assuming success.
 
@@ -476,6 +477,27 @@ push. Do not bypass its revision checks. Once the API shows the current head,
 an explicit replacement with the intended target can refresh the PR again.
 Runner loss or cancellation can leave the status pending; use the same recovery
 path. Do not create tags manually to trigger publication.
+
+### Why Slate keeps `release.cjs`
+
+GitHub job conditions select ordinary main pushes for preparation and trusted
+release-PR merges or recovery requests for publication. The preparation job skips
+the release merge's companion push before requesting an App token. `needs`
+orders qualification and publication, and the final job records their actual
+outcomes through the GitHub REST API.
+
+The shared queue serializes runs but does not stop a new run after an earlier
+run fails. `release.cjs` supplies that cross-run policy: preparation requires the
+previous release to be complete, and publication/recovery must target the latest
+merged release PR at its original SHA. It also records and validates the original
+SBOM artifact identity across retries. Trellis validates the checkout and asset
+files it receives; it does not select an older approved checkout or remember
+which qualification artifact Slate originally approved.
+
+These are Slate policies, not requirements for calling Trellis. Removing the
+helper without equivalent checks would relax failed-release blocking,
+superseded-release protection, and original-evidence recovery. Keep native
+workflow routing, job ordering, and Trellis command behavior out of this helper.
 
 The old `just changelog` merge-only recipe has no Trellis equivalent; use the release
 PR flow to generate the changelog and bump the version together.

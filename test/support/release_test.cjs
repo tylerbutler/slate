@@ -4,7 +4,7 @@ const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
-const { selectRelease, verifyRelease, recordOutcome, recordQualification } = require("../../.github/scripts/release.cjs");
+const { latestRelease, beginPublication, verifyRelease, recordQualification } = require("../../.github/scripts/release.cjs");
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -20,11 +20,6 @@ const pr = {
   head: { ref: "release/next", repo: { full_name: "test/slate" } },
   base: { ref: "main", repo: { full_name: "test/slate" } },
 };
-const push = { repo, eventName: "push", ref: "refs/heads/main", sha: OTHER, payload: {} };
-const manual = inputs => ({
-  repo, runId: 42, eventName: "workflow_dispatch", ref: "refs/heads/main", payload: { inputs },
-});
-
 function fixture(options = {}) {
   const writes = [];
   const prs = options.prs || [pr];
@@ -32,15 +27,12 @@ function fixture(options = {}) {
   const list = () => {};
   const statuses = () => {};
   const github = {
-    paginate: async method => method === list ? prs : options.statuses || [],
+    paginate: async method => method === list ? (options.live ? [options.live] : prs) : options.statuses || [],
     rest: {
-      pulls: { list, get: async ({ pull_number }) => ({
-        data: options.live || prs.find(item => item.number === pull_number) || missing(),
-      }) },
+      pulls: { list },
       git: {
         getRef: async () => ({ data: options.tag
           ? { object: { type: "commit", sha: options.tag } } : missing() }),
-        getTag: async () => { throw new Error("Unexpected annotated tag"); },
       },
       actions: {
         getArtifact: async ({ artifact_id }) => {
@@ -70,9 +62,7 @@ function fixture(options = {}) {
       },
     },
   };
-  const context = options.context || {
-    repo, runId: 42, eventName: "pull_request", payload: { action: "closed", pull_request: pr },
-  };
+  const context = options.context || { repo, runId: 42 };
   const fetch = async url => {
     assert.equal(url, "https://hex.pm/api/packages/slate/releases/2.2.2");
     return { ok: !options.hexError, status: options.hexError || 200 };
@@ -81,10 +71,11 @@ function fixture(options = {}) {
 }
 const qualification = f => recordQualification({ ...f, sha: SHA, id: "7", digest: DIGEST });
 const verify = f => verifyRelease({ ...f, sha: SHA, number: "1", id: "7", digest: DIGEST });
+const begin = f => beginPublication({ ...f, number: "1", expectedSha: SHA });
 
 test("merged release reserves its approved revision once; revalidation does not write", async () => {
   const f = fixture({ statuses: [marker] });
-  assert.deepEqual(await selectRelease(f), {
+  assert.deepEqual(await begin(f), {
     publish_sha: SHA, version: "2.2.2", pr_number: "1",
     canonical_sbom_id: "7", canonical_sbom_digest: DIGEST,
   });
@@ -94,62 +85,48 @@ test("merged release reserves its approved revision once; revalidation does not 
     [[SHA, "trellis/release", "pending"]]);
 });
 
-test("first preparation needs no previous release", async () => {
-  assert.deepEqual(await selectRelease(fixture({ context: push, prs: [] })), { prepare: "true" });
-});
-
-test("unrelated, unmerged, and fork PR events do not publish", async () => {
+test("latest release lookup excludes unrelated, unmerged, and fork PRs", async () => {
+  assert.equal(await latestRelease(fixture({ prs: [] }).github, repo), null);
   for (const changed of [
-    { merged: false }, { head: { ...pr.head, ref: "feature" } },
+    { merged_at: null }, { head: { ...pr.head, ref: "feature" } },
     { head: { ...pr.head, repo: { full_name: "fork/slate" } } },
     { base: { ...pr.base, ref: "other" } },
   ]) {
-    const f = fixture({ context: {
-      repo, eventName: "pull_request",
-      payload: { action: "closed", pull_request: { ...pr, ...changed } },
-    } });
-    assert.deepEqual(await selectRelease(f), {});
+    const f = fixture({ prs: [{ ...pr, ...changed }] });
+    assert.equal(await latestRelease(f.github, repo), null);
     assert.equal(f.writes.length, 0);
   }
 });
 
 test("current API merge state must agree with the event", async () => {
-  for (const changed of [{ merged: false }, { merge_commit_sha: OTHER }]) {
+  for (const changed of [{ merged_at: null }, { merge_commit_sha: OTHER }, { merge_commit_sha: "main" }]) {
     const f = fixture({ live: { ...pr, ...changed } });
-    await assert.rejects(selectRelease(f), /current merged PR state/);
+    await assert.rejects(begin(f), /latest merged release|Invalid release merge|current merged PR state/);
     assert.equal(f.writes.length, 0);
   }
 });
 
-test("recovery validates intent, PR identity, and main ancestry", async () => {
-  for (const [options, message] of [
-    [{ context: manual({ operation: "recover" }) }, /PR number/],
-    [{ context: manual({ operation: "recover", pr_number: "1; echo" }) }, /PR number/],
-    [{ context: manual({ operation: "recover", pr_number: "999999999999999999999" }) }, /PR number/],
-    [{ context: manual({ operation: "recover", pr_number: "1", pre: "none" }) }, /cannot change/],
-    [{ context: manual({ operation: "unknown" }) }, /Invalid operation/],
-    [{ context: { ...push, ref: "refs/heads/feature" } }, /from main/],
-    [{ context: manual({ operation: "prepare", pr_number: "1" }) }, /only used for recovery/],
-    [{ context: manual({ operation: "prepare", replace: "true" }) }, /requires an explicit/],
-    [{ comparison: "diverged" }, /ancestor/],
-    [{ context: manual({ operation: "recover", pr_number: "1" }),
-      live: { ...pr, merged: false } }, /same-repository merged/],
-  ]) {
-    const f = fixture(options);
-    await assert.rejects(selectRelease(f), message);
+test("recovery validates PR numbers and main ancestry before writing", async () => {
+  for (const number of [undefined, "", "1; echo", "1e3", "999999999999999999999"]) {
+    const f = fixture();
+    await assert.rejects(beginPublication({ ...f, number }), /PR number/);
     assert.equal(f.writes.length, 0);
   }
+  const f = fixture({ comparison: "diverged" });
+  await assert.rejects(begin(f), /ancestor/);
+  assert.equal(f.writes.length, 0);
+  await assert.rejects(begin(fixture({ prs: [] })), /latest merged release/);
 });
 
 test("superseded merges and changed qualification cannot cross the mutation boundary", async () => {
   const newer = { ...pr, number: 2, merged_at: "2026-11-02T00:00:00Z", merge_commit_sha: OTHER };
-  await assert.rejects(selectRelease(fixture({ prs: [pr, newer] })), /superseded/);
+  await assert.rejects(begin(fixture({ prs: [pr, newer] })), /superseded/);
   for (const options of [
     { prs: [pr, newer], statuses: [marker] },
     { prs: [pr, { ...newer, merge_commit_sha: SHA }], statuses: [marker] },
     { comparison: "diverged" },
     { statuses: [] }, { statuses: [{ ...marker, description: `SBOM sha256:${"d".repeat(64)}` }] },
-    { statuses: [marker, { context: "trellis/release", state: "success" }] },
+    { tag: SHA, statuses: [marker, { context: "trellis/release", state: "success" }] },
   ]) {
     const f = fixture(options);
     await assert.rejects(verify(f), /selection changed|ancestor|qualification changed/);
@@ -157,50 +134,25 @@ test("superseded merges and changed qualification cannot cross the mutation boun
   }
 });
 
-test("incomplete release blocks automatic and manual preparation without legacy inference", async () => {
-  for (const context of [push, manual({ operation: "prepare" })]) {
-    for (const state of [undefined, "pending", "failure", "error"]) {
-      const f = fixture({
-        context, tag: SHA, release: { draft: false, tag_name: "v2.2.2" },
-        statuses: state ? [{ context: "trellis/release", state }] : [],
-      });
-      await assert.rejects(selectRelease(f), /incomplete.*recover/);
-      assert.equal(f.writes.length, 0);
-    }
-  }
-});
-
-test("release merge push is a no-op before and after publication", async () => {
-  for (const state of [undefined, "pending", "failure", "success"]) {
-    const f = fixture({
-      context: { ...push, sha: SHA },
-      statuses: state ? [{ context: "trellis/release", state }] : [],
-    });
-    assert.deepEqual(await selectRelease(f), {});
-    assert.equal(f.writes.length, 0);
-  }
-});
-
-test("completed retries are no-ops; subsequent main pushes can prepare", async () => {
+test("completed retries skip publication but an older success cannot hide failure", async () => {
   const options = { tag: SHA, statuses: [{ context: "trellis/release", state: "success" }] };
-  for (const context of [undefined, manual({ operation: "recover", pr_number: "1" })]) {
-    const f = fixture({ ...options, ...(context ? { context } : {}) });
-    assert.deepEqual(await selectRelease(f), {});
-    assert.equal(f.writes.length, 0);
-  }
-  assert.deepEqual(await selectRelease(fixture({ ...options, context: push })), { prepare: "true" });
-  await assert.rejects(selectRelease(fixture({
-    ...options, context: push,
-    statuses: [{ context: "trellis/release", state: "failure" }, ...options.statuses],
-  })), /incomplete/);
+  const f = fixture(options);
+  assert.deepEqual(await begin(f), {});
+  assert.equal(f.writes.length, 0);
+  await assert.rejects(begin(fixture({ ...options, tag: null })), /missing its tag/);
+  const retry = fixture({
+    ...options, statuses: [{ context: "trellis/release", state: "failure" }, ...options.statuses, marker],
+  });
+  assert.equal((await begin(retry)).publish_sha, SHA);
+  assert.equal(retry.writes[0].state, "pending");
 });
 
 test("API failures and malformed manifests are errors, not no-ops", async () => {
   const f = fixture();
   f.github.rest.git.getRef = async () => { throw new Error("Forbidden"); };
-  await assert.rejects(selectRelease(f), /Forbidden/);
+  await assert.rejects(begin(f), /Forbidden/);
   for (const manifest of ['name = "other"\nversion = "2.2.2"', 'name = "slate"\nversion = "main"']) {
-    await assert.rejects(selectRelease(fixture({ manifest })), /manifest/);
+    await assert.rejects(begin(fixture({ manifest })), /manifest/);
   }
 });
 
@@ -209,10 +161,10 @@ test("qualification records immutable evidence before publication and preserves 
   assert.deepEqual(await qualification(f), { id: "7", digest: DIGEST });
   assert.deepEqual(f.writes, [{ ...repo, sha: SHA, ...marker }]);
   const recovery = fixture({
-    context: { ...manual({ operation: "recover", pr_number: "1" }), runId: 99 },
+    context: { repo, runId: 99 },
     tag: SHA, statuses: [marker, { context: "trellis/release", state: "failure" }],
   });
-  assert.equal((await selectRelease(recovery)).publish_sha, SHA);
+  assert.equal((await begin(recovery)).publish_sha, SHA);
   assert.deepEqual(await recordQualification({
     ...recovery, sha: SHA, id: "99", digest: "d".repeat(64),
   }), { id: "7", digest: DIGEST });
@@ -234,7 +186,7 @@ test("missing, expired, corrupt, conflicting, and wrong-workflow evidence blocks
     [{ statuses: [marker, { ...marker, description: `SBOM sha256:${"d".repeat(64)}` }] }, /Conflicting canonical/],
   ]) {
     const f = fixture(options);
-    await assert.rejects(selectRelease(f), pattern);
+    await assert.rejects(begin(f), pattern);
     assert.equal(f.writes.length, 0);
   }
 });
@@ -249,18 +201,6 @@ test("publication cannot appoint replacement evidence, and failed Hex lookups bl
     const f = fixture(options);
     await assert.rejects(qualification(f), pattern);
     assert.equal(f.writes.length, 0);
-  }
-});
-
-test("only successful qualification and publication mark completion", async () => {
-  for (const [qualification, publication, state] of [
-    ["success", "success", "success"], ["success", "failure", "failure"],
-    ["cancelled", "skipped", "failure"],
-  ]) {
-    const f = fixture();
-    await recordOutcome({ ...f, sha: SHA, qualification, publication });
-    assert.equal(f.writes[0].state, state);
-    assert.equal(f.writes[0].sha, SHA);
   }
 });
 

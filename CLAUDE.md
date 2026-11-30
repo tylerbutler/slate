@@ -169,6 +169,8 @@ and can fail before the website build starts.
   - Trellis titles use `release: slate v<version>`; commitlint accepts `release`.
   - Resume pending intent, skip unchanged content, and continue candidate labels.
     Promote explicitly with `pre=none`; recover incomplete releases by PR number.
+  - Workflow job conditions route preparation and publication; `needs` orders jobs.
+    Keep `release.cjs` limited to cross-run policy and original SBOM evidence.
   - Preserve five-target native artifacts and consumer proofs. Tag pushes do not
     trigger publication. Do not change secrets/settings or bypass revision checks.
   - Preserve the original `slate-sbom` artifact ID and ZIP digest in
