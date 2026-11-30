@@ -168,6 +168,8 @@ async function selectRelease({ github, context, fetch = globalThis.fetch }) {
   if (!["ahead", "identical"].includes(comparison.status)) {
     throw new Error("Release merge is not an ancestor of main.");
   }
+  // The merged-PR event handles publication; its companion push has no work.
+  if (context.eventName === "push" && context.sha === sha) return {};
   const version = await releaseVersion(github, repo, sha);
   const tag = await tagCommit(github, repo, version);
   if (tag && tag !== sha) throw new Error("Existing release tag points to a different revision.");

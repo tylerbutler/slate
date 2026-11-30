@@ -84,7 +84,7 @@ function fixture(options = {}) {
   return { github, context, fetch, writes };
 }
 
-const push = { repo, eventName: "push", ref: "refs/heads/main", payload: {} };
+const push = { repo, eventName: "push", ref: "refs/heads/main", sha: OTHER, payload: {} };
 const manual = inputs => ({
   repo, eventName: "workflow_dispatch", ref: "refs/heads/main", payload: { inputs },
 });
@@ -162,11 +162,25 @@ test("publication rechecks reject a newer release or completion during qualifica
 });
 
 test("incomplete release blocks automatic and manual preparation", async () => {
-  for (const state of [undefined, "pending", "failure", "error"]) {
+  for (const context of [push, manual({ operation: "prepare" })]) {
+    for (const state of [undefined, "pending", "failure", "error"]) {
+      const f = fixture({
+        context, statuses: state ? [{ context: "trellis/release", state }] : [],
+      });
+      await assert.rejects(selectRelease(f), /incomplete.*recover/);
+      assert.equal(f.writes.length, 0);
+    }
+  }
+});
+
+test("release merge push is a no-op before and after publication", async () => {
+  for (const state of [undefined, "pending", "failure", "success"]) {
     const f = fixture({
-      context: push, statuses: state ? [{ context: "trellis/release", state }] : [],
+      context: { ...push, sha: SHA },
+      tag: state === "success" ? SHA : undefined,
+      statuses: state ? [{ context: "trellis/release", state }] : [],
     });
-    await assert.rejects(selectRelease(f), /incomplete.*recover/);
+    assert.deepEqual(await selectRelease(f), {});
     assert.equal(f.writes.length, 0);
   }
 });
