@@ -36,7 +36,6 @@ just changelog-preview # Preview the next version
 just release-pr   # Request coordinated release preparation on main
 just release-recover <pr> # Recover publication at the original release merge
 just release-check # Check release coordination without remote writes
-just release-cli-check # Check native release CLI against local fixtures
 ```
 
 Keep `just` for top-level coordination; its package recipes call Trellis.
@@ -174,10 +173,12 @@ and can fail before the website build starts.
     trigger publication. Do not change secrets/settings or bypass revision checks.
   - Preserve the original `slate-sbom` artifact ID and ZIP digest in
     `trellis/sbom-qualification`. Missing or expired evidence blocks recovery.
-    Compare existing assets before uploads, never clobber, and complete only
-    after both original documents match. Include both documents under `priv/sbom`
+    Use Trellis 1.8's package-scoped required assets and draft finalization;
+    never replace conflicting assets. Include both documents under `priv/sbom`
     in Hex packages. Restore canonical bytes before export, compare any existing
     Hex package before proceeding, and verify published bytes before tagging.
+    Restore native inputs from the qualified archive only after verifying its
+    signed source-checkout revision; keep all platform/package proofs in CI.
     Signatures use detached GitHub attestations, not embedded JSON signatures.
 
 ### Changelog

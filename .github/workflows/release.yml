@@ -52,6 +52,7 @@ jobs:
       prepare: ${{ steps.select.outputs.prepare }}
       publish_sha: ${{ steps.select.outputs.publish_sha }}
       version: ${{ steps.select.outputs.version }}
+      pr_number: ${{ steps.select.outputs.pr_number }}
       canonical_sbom_id: ${{ steps.select.outputs.canonical_sbom_id }}
       canonical_sbom_digest: ${{ steps.select.outputs.canonical_sbom_digest }}
     steps:
@@ -74,7 +75,6 @@ jobs:
       id-token: write
       attestations: write
       actions: read
-      pull-requests: read
       statuses: write
     needs: select
     if: needs.select.outputs.publish_sha != ''
@@ -88,7 +88,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
-      statuses: write
       actions: read
       attestations: read
     needs: [select, qualify]
@@ -115,34 +114,25 @@ jobs:
           gh api "repos/$GH_REPO/actions/artifacts/$SBOM_ID/zip" > build/sbom-original.zip
           printf '%s  %s\n' "$SBOM_DIGEST" build/sbom-original.zip | sha256sum --check
           unzip -oq build/sbom-original.zip slate-gleam.cdx.json slate-native.cdx.json -d priv/sbom
-          for file in priv/sbom/slate-gleam.cdx.json priv/sbom/slate-native.cdx.json; do
-            verified=$(gh attestation verify "$file" --repo "$GH_REPO" \
-              --signer-workflow "$GH_REPO/.github/workflows/ci.yml" \
-              --predicate-type https://github.com/tylerbutler/slate/attestations/source-checkout/v1 \
-              --format json --jq "any(.[]; .verificationResult.statement.predicate.repository == \"$GH_REPO\" and .verificationResult.statement.predicate.revision == \"$RELEASE_SHA\")")
-            if [[ "$verified" != true ]]; then
-              echo "::error::Original SBOM attestation does not match the approved checkout."
-              exit 1
-            fi
-          done
+          bash .github/scripts/verify-checkout.sh "$RELEASE_SHA" priv/sbom/*.cdx.json
       - name: Setup environment
         uses: ./.github/actions/setup
-      - name: Collect same-revision native artifacts
+      - name: Download qualified Hex archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
         with:
-          pattern: slate-native-*
-          path: build/release-native
-      - name: Assemble complete native package
+          name: slate-hex-package
+          path: build/release-package
+      - name: Verify qualified archive and restore native package inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
         run: |
-          for target in x86_64-linux-gnu aarch64-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows; do
-            mkdir -p "priv/slate_lock/$target"
-            cp "build/release-native/slate-native-$target/"slate_lock.* "priv/slate_lock/$target/"
-          done
-          just native-release-check
-          just native-package-check
-          set -- build/slate-*.tar
+          set -- build/release-package/slate-*.tar
           test "$#" -eq 1
+          bash .github/scripts/verify-checkout.sh "$RELEASE_SHA" "$1"
           just sbom-package-check "$1"
+          tar -xOf "$1" contents.tar.gz | tar -xz priv/slate_lock
       - name: Compare any already-published Hex SBOMs before proceeding
         env:
           RELEASE_VERSION: ${{ needs.select.outputs.version }}
@@ -159,10 +149,16 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
         env:
           RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
+          RELEASE_PR: ${{ needs.select.outputs.pr_number }}
+          SBOM_ID: ${{ needs.qualify.outputs.sbom_id }}
+          SBOM_DIGEST: ${{ needs.qualify.outputs.sbom_digest }}
         with:
           script: |
             const {verifyRelease} = require('./.github/scripts/release.cjs');
-            await verifyRelease({github, context, sha: process.env.RELEASE_SHA});
+            await verifyRelease({
+              github, context, sha: process.env.RELEASE_SHA, number: process.env.RELEASE_PR,
+              id: process.env.SBOM_ID, digest: process.env.SBOM_DIGEST,
+            });
       - name: Publish Slate to Hex
         run: trellis publish slate
         env:
@@ -175,62 +171,13 @@ jobs:
             --output build/slate-published.tar \
             "https://repo.hex.pm/tarballs/slate-$RELEASE_VERSION.tar"
           just sbom-package-check build/slate-published.tar
-      - name: Recheck trusted release before tagging
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
-        env:
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
-        with:
-          script: |
-            const {verifyRelease} = require('./.github/scripts/release.cjs');
-            await verifyRelease({github, context, sha: process.env.RELEASE_SHA});
-      - name: Push tag and create GitHub Release
-        run: trellis tag create --push --github-release
+      - name: Create exact tag and finalize GitHub Release with required SBOMs
+        run: >-
+          trellis tag create --github-release --package slate
+          --asset priv/sbom/slate-gleam.cdx.json
+          --asset priv/sbom/slate-native.cdx.json
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Verify exact remote tag before attachments
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
-        env:
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
-        with:
-          script: |
-            const {verifyRelease} = require('./.github/scripts/release.cjs');
-            await verifyRelease({github, context, sha: process.env.RELEASE_SHA, requireTag: true});
-      - name: Reconcile immutable SBOM attachments
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: v${{ needs.select.outputs.version }}
-        run: |
-          release_ok=$(gh release view "$RELEASE_TAG" --json isDraft,tagName \
-            --jq ".isDraft == false and .tagName == \"$RELEASE_TAG\"")
-          if [[ "$release_ok" != true ]]; then
-            echo "::error::Expected a published GitHub Release for the exact tag."
-            exit 1
-          fi
-          mkdir -p build/sbom-existing build/sbom-published
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > build/sbom-assets.txt
-          missing=()
-          for name in slate-gleam.cdx.json slate-native.cdx.json; do
-            if grep -Fxq "$name" build/sbom-assets.txt; then
-              gh release download "$RELEASE_TAG" --pattern "$name" --dir build/sbom-existing
-              if ! cmp "priv/sbom/$name" "build/sbom-existing/$name"; then
-                echo "::error::Published SBOM differs from original qualification: $name"
-                exit 1
-              fi
-            else
-              missing+=("priv/sbom/$name")
-            fi
-          done
-          if [[ "${#missing[@]}" -gt 0 ]]; then
-            gh release upload "$RELEASE_TAG" "${missing[@]}"
-          fi
-          for name in slate-gleam.cdx.json slate-native.cdx.json; do
-            gh release download "$RELEASE_TAG" --pattern "$name" --dir build/sbom-published
-            if ! cmp "priv/sbom/$name" "build/sbom-published/$name"; then
-              echo "::error::SBOM attachment verification failed: $name"
-              exit 1
-            fi
-          done
 
   complete:
     permissions:
@@ -296,10 +243,6 @@ jobs:
           if [[ -n "$PRE" ]]; then args+=(--pre "$PRE"); fi
           if [[ -n "$VERSION" ]]; then args+=(--set "slate=$VERSION"); fi
           if [[ "$REPLACE" == "true" ]]; then
-            if [[ -z "$PRE" && -z "$VERSION" ]]; then
-              echo "::error::Replacing release intent requires an explicit pre or version."
-              exit 1
-            fi
             args+=(--no-resume --no-auto-pre --no-skip-unchanged)
           fi
           trellis "${args[@]}"

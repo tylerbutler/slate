@@ -100,5 +100,6 @@ documents and records the original `slate-sbom`
 artifact ID and ZIP digest in `trellis/sbom-qualification`. Recovery must retain
 that identity and exact approved revision. Missing/expired evidence or differing
 bytes blocks recovery; do not regenerate replacements. Compare both existing
-release assets before uploading only missing assets, without clobbering, and
-record completion only after both final attachments match.
+release assets through Trellis 1.8's package-scoped required assets and draft
+finalization; never replace conflicting assets. Verify the qualified archive's
+signed source-checkout revision before restoring its native inputs.

@@ -176,16 +176,7 @@ jobs:
             gh api "repos/$GH_REPO/actions/artifacts/$SBOM_ID/zip" > build/sbom-original.zip
             printf '%s  %s\n' "$SBOM_DIGEST" build/sbom-original.zip | sha256sum --check
             unzip -oq build/sbom-original.zip slate-gleam.cdx.json slate-native.cdx.json -d priv/sbom
-            for file in priv/sbom/slate-gleam.cdx.json priv/sbom/slate-native.cdx.json; do
-              verified=$(gh attestation verify "$file" --repo "$GH_REPO" \
-                --signer-workflow "$GH_REPO/.github/workflows/ci.yml" \
-                --predicate-type https://github.com/tylerbutler/slate/attestations/source-checkout/v1 \
-                --format json --jq "any(.[]; .verificationResult.statement.predicate.repository == \"$GH_REPO\" and .verificationResult.statement.predicate.revision == \"$RELEASE_SHA\")")
-              if [[ "$verified" != true ]]; then
-                echo "::error::Original SBOM attestation does not match the approved checkout."
-                exit 1
-              fi
-            done
+            bash .github/scripts/verify-checkout.sh "$RELEASE_SHA" priv/sbom/*.cdx.json
           fi
           just sbom-check
       - name: Prove complete native package and original SBOM bytes
@@ -259,7 +250,6 @@ jobs:
       id-token: write
       attestations: write
       actions: read
-      pull-requests: read
       statuses: write
     runs-on: ubuntu-latest
     outputs:
