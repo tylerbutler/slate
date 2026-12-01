@@ -30,6 +30,42 @@ permissions:
   contents: read
 
 jobs:
+  native-scope:
+    name: Native qualification scope
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 0
+      - name: Decide native qualification
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          REVISION: ${{ inputs.revision }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          required=true
+          if [[ "$EVENT_NAME" == pull_request && "$EVENT_ACTION" != closed && -z "$REVISION" ]]; then
+            # Disable rename detection so moves out of source still require qualification.
+            git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/native-changes"
+            if [[ -s "$RUNNER_TEMP/native-changes" ]]; then
+              required=false
+              while IFS= read -r -d '' path; do
+                case "$path" in
+                  docs/*|website/*|.changes/*|README.md|CHANGELOG.md|CONTRIBUTING.md|DEV.md|DESIGN.md|PRODUCT.md) ;;
+                  *) required=true; break ;;
+                esac
+              done < "$RUNNER_TEMP/native-changes"
+            fi
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+
   test:
     runs-on: ubuntu-latest
     name: Test
@@ -58,6 +94,8 @@ jobs:
 
   native:
     name: Native (${{ matrix.target }})
+    needs: native-scope
+    if: needs.native-scope.outputs.required == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:

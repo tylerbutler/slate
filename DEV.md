@@ -320,6 +320,17 @@ CI builds and runs native/session/package proofs on Linux glibc x64 and ARM64,
 macOS x64 and ARM64, and Windows x64. CI assembles all five artifacts
 into the complete Hex archive on Linux, then runs its consumer, shipment,
 and relocated-escript proofs on Windows.
+
+For ordinary PRs, CI skips this matrix and its Hex/Windows package jobs only
+when all changed paths are under `docs/`, `website/`, or `.changes/`, or are
+the root files `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `DEV.md`,
+`DESIGN.md`, or `PRODUCT.md`. Other paths, including Gleam source, dependencies,
+toolchain files, CI, and native license notices, require full qualification.
+Test still builds the host-native component and runs the integration tests;
+Docs still builds the API documentation. Main pushes, manual CI runs, and
+release qualification or recovery run the full chain. An explicit release
+revision overrides PR path filtering.
+
 Use `just native-package-check path/to/slate-version.tar` to check an existing
 archive without exporting one.
 Linux builds use Ubuntu 22.04 (glibc 2.35); macOS builds use a 15.0 deployment
