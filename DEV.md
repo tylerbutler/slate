@@ -321,11 +321,16 @@ macOS x64 and ARM64, and Windows x64. CI assembles all five artifacts
 into the complete Hex archive on Linux, then runs its consumer, shipment,
 and relocated-escript proofs on Windows.
 
-For ordinary PRs, CI skips this matrix and its Hex/Windows package jobs only
-when all changed paths are under `docs/`, `website/`, or `.changes/`, or are
-the root files `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `DEV.md`,
-`DESIGN.md`, or `PRODUCT.md`. Other paths, including Gleam source, dependencies,
-toolchain files, CI, and native license notices, require full qualification.
+For ordinary PRs, CI runs this matrix and its Hex/Windows package jobs for
+Erlang or Rust source, the Gleam native bindings and error types
+(`src/slate.gleam`, `src/slate/exclusive.gleam`, and
+`src/slate/internal/exclusive_session.gleam`), or native build and package
+inputs. Those inputs include `priv/`, Cargo
+configuration, Gleam manifests and lockfiles, `.mise.toml`, `.gitattributes`,
+`.gitignore`, `LICENSE`, `justfile`, CI actions/workflows/scripts, and
+`test/support/`.
+Other paths, including ordinary Gleam source and tests, documentation, the
+website, and changelogs, skip the matrix and its dependent package jobs.
 Test still builds the host-native component and runs the integration tests;
 Docs still builds the API documentation. Main pushes, manual CI runs, and
 release qualification or recovery run the full chain. An explicit release

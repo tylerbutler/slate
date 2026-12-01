@@ -47,20 +47,28 @@ jobs:
         with:
           # Compare the checked-out event revision, not the PR API's current file list.
           token: ''
-          predicate-quantifier: every
           filters: |
             all:
               - '**'
             native:
-              - '!docs/**'
-              - '!website/**'
-              - '!.changes/**'
-              - '!README.md'
-              - '!CHANGELOG.md'
-              - '!CONTRIBUTING.md'
-              - '!DEV.md'
-              - '!DESIGN.md'
-              - '!PRODUCT.md'
+              - '**/*.{erl,hrl,rs}'
+              # NIF bindings and records encoded by Rust.
+              - 'src/slate.gleam'
+              - 'src/slate/exclusive.gleam'
+              - 'src/slate/internal/exclusive_session.gleam'
+              - 'priv/**'
+              - '.cargo/**'
+              - '**/gleam.toml'
+              - '**/manifest.toml'
+              - '.mise.toml'
+              - '.gitattributes'
+              - '.gitignore'
+              - 'LICENSE'
+              - 'justfile'
+              - '.github/actions/**'
+              - '.github/scripts/**'
+              - '.github/workflows/**'
+              - 'test/support/**'
 
   test:
     runs-on: ubuntu-latest
