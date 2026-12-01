@@ -30,6 +30,46 @@ permissions:
   contents: read
 
 jobs:
+  native-scope:
+    name: Native qualification scope
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.native != 'false' || steps.changes.outputs.all_count == '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 0
+      - name: Decide native qualification
+        id: changes
+        if: github.event_name == 'pull_request' && github.event.action != 'closed' && inputs.revision == ''
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # ratchet:dorny/paths-filter@v4.0.3
+        with:
+          # Compare the checked-out event revision, not the PR API's current file list.
+          token: ''
+          filters: |
+            all:
+              - '**'
+            native:
+              - '**/*.{erl,hrl,rs}'
+              # NIF bindings and records encoded by Rust.
+              - 'src/slate.gleam'
+              - 'src/slate/exclusive.gleam'
+              - 'src/slate/internal/exclusive_session.gleam'
+              - 'priv/**'
+              - '.cargo/**'
+              - '**/gleam.toml'
+              - '**/manifest.toml'
+              - '.mise.toml'
+              - '.gitattributes'
+              - '.gitignore'
+              - 'LICENSE'
+              - 'justfile'
+              - '.github/actions/**'
+              - '.github/scripts/**'
+              - '.github/workflows/**'
+              - 'test/support/**'
+
   test:
     runs-on: ubuntu-latest
     name: Test
@@ -58,6 +98,8 @@ jobs:
 
   native:
     name: Native (${{ matrix.target }})
+    needs: native-scope
+    if: needs.native-scope.outputs.required == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
