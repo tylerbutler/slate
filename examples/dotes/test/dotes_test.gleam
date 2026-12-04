@@ -269,6 +269,11 @@ pub fn websocket_success_and_cleanup_test() -> Nil {
   socket_lifecycle(store, False)
 }
 
+pub fn web_guarded_http_and_websocket_test() -> Nil {
+  use store <- with_store
+  assert guarded_requests(store) == "one"
+}
+
 pub fn tui_create_draft_and_delete_navigation_test() -> Nil {
   use store <- with_store
   let #(initial, _) = tui.init(store)
@@ -920,6 +925,9 @@ fn unique_integer() -> Int
 
 @external(erlang, "dotes_test_ffi", "socket_lifecycle")
 fn socket_lifecycle(store: store.Store, fail_send: Bool) -> Nil
+
+@external(erlang, "dotes_test_ffi", "guarded_requests")
+fn guarded_requests(store: store.Store) -> String
 
 @external(erlang, "dotes_test_ffi", "socket_init_failure")
 fn socket_init_failure() -> Nil
