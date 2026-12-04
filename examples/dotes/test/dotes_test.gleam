@@ -198,7 +198,7 @@ pub fn web_multiline_body_controls_test() -> Nil {
       |> web.view
       |> element.to_string
     assert string.contains(form, "<textarea")
-    assert string.contains(form, "first line\nsecond line")
+    assert string.contains(form, ">first line\nsecond line</textarea>")
     assert list.length(string.split(form, "<input")) == 2
   })
 }
