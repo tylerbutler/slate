@@ -152,14 +152,28 @@ jobs:
             env SLATE_PRIVATE_MOUNT_NAMESPACE=1 "$binary" --ignored
       - name: Check native license notices
         run: just native-license-tools && just native-licenses-check
-      - name: Enable NTFS short names for alias proofs
+      - name: Windows library, independent-VM, and lifecycle tests on NTFS
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $drive = (Get-Item .).PSDrive.Name + ":"
+          # The hosted runner's D: workspace uses ReFS, which has no short names.
+          $drive = $env:SystemDrive
+          $volume = Get-Volume -DriveLetter $drive.TrimEnd(':')
+          if ($volume.FileSystemType -ne 'NTFS') {
+            throw "Short-name alias proofs require NTFS; $drive uses $($volume.FileSystemType)"
+          }
           fsutil 8dot3name set $drive 0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $testRoot = Join-Path "$drive\" ("slate-tests-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $testRoot | Out-Null
+          Copy-Item gleam.toml, manifest.toml, src, test, priv -Destination $testRoot -Recurse
+          New-Item -ItemType Directory -Path "$testRoot\build" | Out-Null
+          Copy-Item build/packages -Destination "$testRoot\build" -Recurse
+          Set-Location $testRoot
+          gleam test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Library, independent-VM, and lifecycle tests
+        if: runner.os != 'Windows'
         run: gleam test
       - name: Package and relocation proofs
         run: just native-package-check
