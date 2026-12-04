@@ -451,9 +451,17 @@ gh attestation verify path/to/artifact --repo tylerbutler/slate \
   --format json
 ```
 
-For recovery, also inspect the source-checkout predicate and compare its revision
-with the selected release merge. Do not infer that the workflow event revision is
-the recovery checkout. These attestations cover CI build artifacts; they do not
+For recovery, use `bash .github/scripts/verify-checkout.sh <release-merge-sha>
+<artifact-path>...` with `GH_REPO=tylerbutler/slate`. The script fetches all pages
+of source-checkout bundles for each artifact digest, then uses `gh attestation
+verify --bundle` with the repository, signer workflow, and predicate checks above.
+It requires a verified predicate for the selected release merge, even when newer
+signatures for identical bytes push that evidence beyond the first page.
+Missing or invalid matching evidence blocks recovery. Keep the original qualified
+artifact ID and ZIP digest; do not generate replacement evidence.
+
+Do not infer that the workflow event revision is the recovery checkout.
+These attestations cover CI build artifacts; they do not
 assert byte equality with an independently downloaded Hex release archive.
 
 ### Release requests and recovery
