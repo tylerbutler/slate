@@ -134,6 +134,11 @@ fail generation instead of falling back to generic notices.
 A Rust toolchain change requires a separate review
 and `python priv/slate_lock/source/collect_licenses.py --refresh-rust`.
 Normal builds and Hex consumers do not need cargo-about.
+Native CI jobs cache a separate Cargo installation root for each runner OS,
+architecture, runner image, notice-tool recipe, and Rust toolchain pin.
+They restore only exact cache keys, then run `just native-license-tools` to
+check the installed version before checking notices. Pull-request caches use
+GitHub's merge-ref scope; main and release jobs cannot restore those entries.
 Notice refresh removes obsolete files from the generated `licenses/`
 directory. Check mode rejects extra files without changing them.
 
