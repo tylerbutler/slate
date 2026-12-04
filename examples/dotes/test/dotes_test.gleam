@@ -182,6 +182,27 @@ pub fn web_async_success_test() -> Nil {
   assert list.status == web.NoStatus
 }
 
+pub fn web_multiline_body_controls_test() -> Nil {
+  use store <- with_store
+  let #(initial, _) = web.init(store)
+  let assert Ok(note) = store.get_note(store, 1)
+  list.each([web.NoteCreate, web.NoteEdit(1)], fn(screen) {
+    let form =
+      web.Model(
+        ..initial,
+        screen:,
+        detail_note: Ok(note),
+        title_input: note.title,
+        body_input: "first line\nsecond line",
+      )
+      |> web.view
+      |> element.to_string
+    assert string.contains(form, "<textarea")
+    assert string.contains(form, ">first line\nsecond line</textarea>")
+    assert list.length(string.split(form, "<input")) == 2
+  })
+}
+
 pub fn web_late_completions_test() -> Nil {
   use store <- with_store
   let #(initial, _) = web.init(store)

@@ -883,11 +883,14 @@ fn view_create(model: Model) -> Element(Message) {
       ]),
       html.label([], [
         html.text("Body"),
-        html.input([
-          attribute.value(model.body_input),
-          attribute.placeholder("Note body"),
-          event.on_input(BodyChanged),
-        ]),
+        html.textarea(
+          [
+            attribute.value(model.body_input),
+            attribute.placeholder("Note body"),
+            event.on_input(BodyChanged),
+          ],
+          model.body_input,
+        ),
       ]),
     ]),
     html.div([attribute.class("actions")], [
@@ -915,11 +918,14 @@ fn view_edit(model: Model, id: Int) -> Element(Message) {
       ]),
       html.label([], [
         html.text("Body"),
-        html.input([
-          attribute.value(model.body_input),
-          attribute.placeholder("Note body"),
-          event.on_input(BodyChanged),
-        ]),
+        html.textarea(
+          [
+            attribute.value(model.body_input),
+            attribute.placeholder("Note body"),
+            event.on_input(BodyChanged),
+          ],
+          model.body_input,
+        ),
       ]),
     ]),
     html.div([attribute.class("actions")], [
@@ -1031,11 +1037,12 @@ fn css() -> String {
   .form label { display: flex; flex-direction: column; gap: 0.25rem; color: #888; font-size: 0.85rem; }
   .tag-form { display: flex; gap: 0.5rem; align-items: center; }
 
-  input {
+  input, textarea {
     background: #0f3460; border: 1px solid #444; border-radius: 4px;
     padding: 0.5rem; color: #e0e0e0; font-size: 1rem; width: 100%;
   }
-  input:focus { outline: none; border-color: #64ffda; }
+  input:focus, textarea:focus { outline: none; border-color: #64ffda; }
+  textarea { font-family: inherit; min-height: 6rem; resize: vertical; }
   input:disabled { opacity: 0.5; }
   .tag-form input { width: auto; flex: 1; }
 
