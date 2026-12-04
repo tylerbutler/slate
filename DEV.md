@@ -406,8 +406,18 @@ package before proceeding, including recovery when Trellis skips publication.
 After publication it downloads the Hex archive and compares both documents
 again before tagging. Missing or different packaged bytes block completion.
 
-After the published Hex SBOM comparison, Trellis 1.8 creates the exact tag and
-GitHub Release with both original documents:
+After the published Hex SBOM comparison, the workflow checks
+`https://slate.hexdocs.pm/<version>/index.html` for the approved release version.
+It requires HTTP 200 without redirects and the generated page title for that
+exact Slate version. Missing docs, a different version, redirects, and HTTP or
+network failures stop publication before tagging or GitHub Release finalization.
+This check also runs during recovery when Trellis skips an existing Hex package.
+The workflow does not upload docs or replace the package. If the check fails,
+restore the missing docs from the approved release revision before retrying
+recovery; package and SBOM success alone do not permit finalization.
+
+After both checks pass, Trellis 1.8 creates the exact tag and GitHub Release
+with both original documents:
 
 ```sh
 trellis tag create --github-release --package slate \
