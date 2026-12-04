@@ -564,12 +564,25 @@ fold(Name, Callback, Initial) ->
         {AccTag, Result} -> {ok, Result};
         {error, Reason} -> {error, translate_table_error(Name, Reason)}
     catch
-        throw:{AbortTag, Error} -> {ok, Error};
+        throw:{AbortTag, Error} ->
+            release_fold_fixation(Name),
+            {ok, Error};
         throw:{CallbackExceptionTag, Class, Reason, Stacktrace} ->
+            release_fold_fixation(Name),
             erlang:raise(Class, Reason, Stacktrace);
         error:Reason -> {error, translate_table_error(Name, Reason)};
         exit:Reason -> {error, translate_table_error(Name, Reason)};
         throw:Reason -> {error, translate_table_error(Name, Reason)}
+    end.
+
+release_fold_fixation(Name) ->
+    %% OTP's traversal acquires one caller fixation before invoking callbacks.
+    %% Tagged nonlocal exits skip its normal release. Drop only that reference,
+    %% leaving caller acquisitions and enclosing folds intact; success needs no
+    %% extra release. A callback may have closed the table, removing the fix.
+    try dets:safe_fixtable(table_name(Name), false)
+    catch
+        error:badarg -> ok
     end.
 
 to_list(Name) ->

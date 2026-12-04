@@ -46,6 +46,7 @@ pub type Model {
   Model(
     store: Store,
     request: request.Id,
+    pending_action: Option(Message),
     screen: Screen,
     notes: List(#(Int, Note)),
     detail_note: Result(Note, Nil),
@@ -348,6 +349,7 @@ pub fn init(store: Store) -> #(Model, Effect(Message)) {
     Model(
       store: store,
       request: request.new(),
+      pending_action: None,
       screen: NoteList,
       notes: [],
       detail_note: Error(Nil),
@@ -466,7 +468,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         False -> #(model, effect.none())
         True ->
           update_current(
-            Model(..model, request: request.next(context)),
+            Model(..model, request: request.next(context), pending_action: None),
             message,
           )
       }
@@ -480,6 +482,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         Model(
           ..model,
           request: request.navigate(model.request),
+          pending_action: None,
           detail_loading: False,
         ),
         message,
@@ -491,10 +494,18 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
     TagChanged(value) -> update_input(model, message, value != model.tag_input)
     SubmitToggleTag(_) if model.tag_input == "" -> #(model, effect.none())
     SubmitCreate | SubmitEdit(_) | SubmitToggleTag(_) | ConfirmDeleteNote(_) ->
-      update_current(
-        Model(..model, request: request.next(model.request)),
-        message,
-      )
+      case model.pending_action == Some(message) {
+        True -> #(model, effect.none())
+        False ->
+          update_current(
+            Model(
+              ..model,
+              request: request.next(model.request),
+              pending_action: Some(message),
+            ),
+            message,
+          )
+      }
   }
 }
 
@@ -508,7 +519,11 @@ fn update_input(
     True -> {
       let #(model, _) =
         update_current(
-          Model(..model, request: request.revise(model.request)),
+          Model(
+            ..model,
+            request: request.revise(model.request),
+            pending_action: None,
+          ),
           message,
         )
       #(model, refresh_detail(model))
@@ -883,11 +898,14 @@ fn view_create(model: Model) -> Element(Message) {
       ]),
       html.label([], [
         html.text("Body"),
-        html.input([
-          attribute.value(model.body_input),
-          attribute.placeholder("Note body"),
-          event.on_input(BodyChanged),
-        ]),
+        html.textarea(
+          [
+            attribute.value(model.body_input),
+            attribute.placeholder("Note body"),
+            event.on_input(BodyChanged),
+          ],
+          model.body_input,
+        ),
       ]),
     ]),
     html.div([attribute.class("actions")], [
@@ -915,11 +933,14 @@ fn view_edit(model: Model, id: Int) -> Element(Message) {
       ]),
       html.label([], [
         html.text("Body"),
-        html.input([
-          attribute.value(model.body_input),
-          attribute.placeholder("Note body"),
-          event.on_input(BodyChanged),
-        ]),
+        html.textarea(
+          [
+            attribute.value(model.body_input),
+            attribute.placeholder("Note body"),
+            event.on_input(BodyChanged),
+          ],
+          model.body_input,
+        ),
       ]),
     ]),
     html.div([attribute.class("actions")], [
@@ -1031,11 +1052,12 @@ fn css() -> String {
   .form label { display: flex; flex-direction: column; gap: 0.25rem; color: #888; font-size: 0.85rem; }
   .tag-form { display: flex; gap: 0.5rem; align-items: center; }
 
-  input {
+  input, textarea {
     background: #0f3460; border: 1px solid #444; border-radius: 4px;
     padding: 0.5rem; color: #e0e0e0; font-size: 1rem; width: 100%;
   }
-  input:focus { outline: none; border-color: #64ffda; }
+  input:focus, textarea:focus { outline: none; border-color: #64ffda; }
+  textarea { font-family: inherit; min-height: 6rem; resize: vertical; }
   input:disabled { opacity: 0.5; }
   .tag-form input { width: auto; flex: 1; }
 

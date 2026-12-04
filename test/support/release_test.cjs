@@ -1,10 +1,13 @@
 const assert = require("node:assert/strict");
-const { mkdirSync, mkdtempSync, writeFileSync, rmSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
+const { createServer } = require("node:http");
 const { latestRelease, beginPublication, verifyRelease, recordQualification } = require("../../.github/scripts/release.cjs");
+const { verifyHexDocs } = require("../../.github/scripts/verify-hexdocs.cjs");
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -204,34 +207,154 @@ test("publication cannot appoint replacement evidence, and failed Hex lookups bl
   }
 });
 
-test("signed checkout verification checks each file and rejects invalid or unavailable evidence", t => {
+test("HexDocs verification requires the exact package and version over successful HTTP without redirects", async t => {
+  let status = 200;
+  let body = "<html><head><title>slate \u00b7 v2.2.2</title></head></html>";
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests++;
+    assert.equal(request.url, "/2.2.2/index.html");
+    response.writeHead(status, { location: "/latest/index.html", "content-type": "text/html" });
+    response.end(body);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
+  const fetchDocs = (url, options) => {
+    assert.equal(url, "https://slate.hexdocs.pm/2.2.2/index.html");
+    return fetch(`http://127.0.0.1:${server.address().port}/2.2.2/index.html`, options);
+  };
+  await verifyHexDocs("2.2.2", { fetch: fetchDocs });
+  for (const code of [404, 403, 429, 500, 301, 302, 307, 308]) {
+    status = code;
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs }),
+      new RegExp(`slate v2\\.2\\.2.*https://slate\\.hexdocs\\.pm/2\\.2\\.2/index\\.html.*do not tag.*HTTP ${code}`));
+  }
+  status = 200;
+  for (const page of [
+    "<title>slate \u00b7 v2.2.3</title>",
+    "<title>other \u00b7 v2.2.2</title>",
+    "<title>slate \u00b7 v2.2.2-rc.1</title>",
+    "<html>Not found</html>",
+  ]) {
+    body = page;
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs }), /page does not identify the exact package and version/);
+  }
+  assert.equal(requests, 13);
+});
+
+test("HexDocs verification rejects invalid versions, network failures, and interrupted bodies", async () => {
+  for (const version of [undefined, "", "latest", "../2.2.2", "2.2.2/index.html"]) {
+    await assert.rejects(verifyHexDocs(version, {
+      fetch: () => { assert.fail("Invalid versions must not make HTTP requests"); },
+    }), /exact release version/);
+  }
+  for (const [fetch, message] of [
+    [async () => { throw new Error("connection refused"); }, "connection refused"],
+    [async () => { throw new DOMException("request timed out", "TimeoutError"); }, "request timed out"],
+    [async () => ({ status: 200, text: async () => { throw new Error("body interrupted"); } }), "body interrupted"],
+  ]) {
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch }),
+      new RegExp(`HexDocs for slate v2\\.2\\.2 not verified.*do not tag.*${message}`));
+  }
+  await verifyHexDocs("3.0.0-rc.1", { fetch: async url => {
+    assert.equal(url, "https://slate.hexdocs.pm/3.0.0-rc.1/index.html");
+    return { status: 200, text: async () => "<title>slate \u00b7 v3.0.0-rc.1</title>" };
+  } });
+});
+
+function checkoutFixture(t) {
   const root = mkdtempSync(join(tmpdir(), "slate-attestation-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));
+  const files = ["slate.tar", "sbom.json"].map(name => {
+    const file = join(root, name);
+    writeFileSync(file, name);
+    return file;
+  });
+  const digests = files.map(file => createHash("sha256").update(readFileSync(file)).digest("hex"));
+  const trace = join(root, "verified.jsonl");
   writeFileSync(join(root, "bin/gh"), `#!/usr/bin/env node
 const assert = require("node:assert/strict");
+const { appendFileSync, readFileSync } = require("node:fs");
+const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
+const value = flag => args[args.indexOf(flag) + 1];
+const predicateType = "https://github.com/tylerbutler/slate/attestations/source-checkout/v1";
+if (args[0] === "api") {
+  assert.equal(value("--method"), "GET");
+  assert(args.includes("predicate_type=" + predicateType));
+  const endpoint = args.find(arg => arg.startsWith("repos/"));
+  assert(${JSON.stringify(digests)}.some(digest => endpoint === "repos/test/slate/attestations/sha256:" + digest));
+  const pages = process.env.EVIDENCE === "wrong-second-file" && endpoint.endsWith(${JSON.stringify(digests[1])})
+    ? [[{ valid: true, predicate: { repository: "test/slate", revision: ${JSON.stringify(OTHER)} } }]]
+    : JSON.parse(process.env.PAGES);
+  for (const page of args.includes("--paginate") ? pages : pages.slice(0, 1)) {
+    const result = spawnSync("jq", ["-cr", value("--jq")], {
+      input: JSON.stringify({ attestations: page.map(bundle => ({ bundle })) }), encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    process.stdout.write(result.stdout);
+  }
+  if (process.env.EVIDENCE === "partial-download") process.exit(1);
+  process.exit(0);
+}
 assert.deepEqual(args.slice(0, 2), ["attestation", "verify"]);
-assert.equal(args[args.indexOf("--repo") + 1], "test/slate");
-assert.equal(args[args.indexOf("--signer-workflow") + 1], "test/slate/.github/workflows/ci.yml");
-assert.equal(args[args.indexOf("--predicate-type") + 1], "https://github.com/tylerbutler/slate/attestations/source-checkout/v1");
-assert.equal(args[args.indexOf("--jq") + 1], ${JSON.stringify(`any(.[]; .verificationResult.statement.predicate.repository == "test/slate" and .verificationResult.statement.predicate.revision == "${SHA}")`)});
+assert.equal(value("--repo"), "test/slate");
+assert.equal(value("--signer-workflow"), "test/slate/.github/workflows/ci.yml");
+assert.equal(value("--predicate-type"), predicateType);
+assert(args.includes("--bundle"));
+const lines = readFileSync(value("--bundle"), "utf8").trim();
+const bundles = lines ? lines.split("\\n").map(line => JSON.parse(line)) : [];
+appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ file: args[2], count: bundles.length }) + "\\n");
 if (process.env.EVIDENCE === "unavailable") process.exit(1);
-console.log(args[2] === "bad.json" ? "false" : process.env.EVIDENCE);
+const verified = bundles.filter(bundle => bundle.valid).map(bundle => ({
+  verificationResult: { statement: { predicate: bundle.predicate } },
+}));
+const result = spawnSync("jq", ["-r", value("--jq")], {
+  input: JSON.stringify(verified), encoding: "utf8",
+});
+assert.equal(result.status, 0, result.stderr);
+process.stdout.write(result.stdout);
 `, { mode: 0o755 });
-  const run = (evidence, files = ["slate.tar", "sbom.json"], revision = SHA) => spawnSync("bash",
-    [resolve(".github/scripts/verify-checkout.sh"), revision, ...files], {
+  const run = (pages, evidence = "", paths = files, revision = SHA) => spawnSync("bash",
+    [resolve(".github/scripts/verify-checkout.sh"), revision, ...paths], {
       encoding: "utf8",
       env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`,
-        GH_REPO: "test/slate", EVIDENCE: evidence },
+        GH_REPO: "test/slate", EVIDENCE: evidence, PAGES: JSON.stringify(pages) },
     });
-  const valid = run("true");
-  assert.equal(valid.status, 0, valid.stderr);
-  for (const [evidence, files, revision] of [
-    ["false"], ["unavailable"], [""], ["null"],
-    ["true", ["slate.tar", "bad.json"]], ["true", [], "not-a-sha"],
+  return { run, files, trace };
+}
+
+const checkoutBundle = (revision = SHA, repository = "test/slate", valid = true) => ({
+  valid, predicate: { repository, revision },
+});
+
+test("signed checkout verification finds original matching evidence beyond newer signatures and page one", t => {
+  const f = checkoutFixture(t);
+  const newer = Array.from({ length: 100 }, () => checkoutBundle(OTHER));
+  const result = f.run([newer, [checkoutBundle()]]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readFileSync(f.trace, "utf8").trim().split("\n").map(JSON.parse),
+    f.files.map(file => ({ file, count: 101 })));
+});
+
+test("signed checkout verification rejects exhausted, invalid, wrong-repository, and unavailable evidence", t => {
+  const f = checkoutFixture(t);
+  for (const [pages, evidence, files, revision] of [
+    [[[checkoutBundle()]], "", [], "not-a-sha"],
+    [[[]]],
+    [[[], [checkoutBundle(OTHER)]]],
+    [[[checkoutBundle(OTHER)], []]],
+    [[[checkoutBundle(SHA, "fork/slate")]]],
+    [[[checkoutBundle(OTHER)], [checkoutBundle(SHA, "test/slate", false)]]],
+    [[[checkoutBundle()]], "unavailable"],
+    [[[checkoutBundle()]], "partial-download"],
+    [[[checkoutBundle()]], "wrong-second-file"],
   ]) {
-    const result = run(evidence, files, revision);
-    assert.notEqual(result.status, 0, JSON.stringify({ evidence, files, revision, ...result }));
+    const result = f.run(pages, evidence, files, revision);
+    assert.notEqual(result.status, 0, JSON.stringify({ evidence, revision, ...result }));
   }
 });

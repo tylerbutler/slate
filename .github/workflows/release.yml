@@ -179,6 +179,10 @@ jobs:
             --output build/slate-published.tar \
             "https://repo.hex.pm/tarballs/slate-$RELEASE_VERSION.tar"
           just sbom-package-check build/slate-published.tar
+      - name: Verify exact-version HexDocs before finalization
+        env:
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: node .github/scripts/verify-hexdocs.cjs
       - name: Create exact tag and finalize GitHub Release with required SBOMs
         run: >-
           trellis tag create --github-release --package slate

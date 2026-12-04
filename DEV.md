@@ -406,8 +406,18 @@ package before proceeding, including recovery when Trellis skips publication.
 After publication it downloads the Hex archive and compares both documents
 again before tagging. Missing or different packaged bytes block completion.
 
-After the published Hex SBOM comparison, Trellis 1.8 creates the exact tag and
-GitHub Release with both original documents:
+After the published Hex SBOM comparison, the workflow checks
+`https://slate.hexdocs.pm/<version>/index.html` for the approved release version.
+It requires HTTP 200 without redirects and the generated page title for that
+exact Slate version. Missing docs, a different version, redirects, and HTTP or
+network failures stop publication before tagging or GitHub Release finalization.
+This check also runs during recovery when Trellis skips an existing Hex package.
+The workflow does not upload docs or replace the package. If the check fails,
+restore the missing docs from the approved release revision before retrying
+recovery; package and SBOM success alone do not permit finalization.
+
+After both checks pass, Trellis 1.8 creates the exact tag and GitHub Release
+with both original documents:
 
 ```sh
 trellis tag create --github-release --package slate \
@@ -451,9 +461,17 @@ gh attestation verify path/to/artifact --repo tylerbutler/slate \
   --format json
 ```
 
-For recovery, also inspect the source-checkout predicate and compare its revision
-with the selected release merge. Do not infer that the workflow event revision is
-the recovery checkout. These attestations cover CI build artifacts; they do not
+For recovery, use `bash .github/scripts/verify-checkout.sh <release-merge-sha>
+<artifact-path>...` with `GH_REPO=tylerbutler/slate`. The script fetches all pages
+of source-checkout bundles for each artifact digest, then uses `gh attestation
+verify --bundle` with the repository, signer workflow, and predicate checks above.
+It requires a verified predicate for the selected release merge, even when newer
+signatures for identical bytes push that evidence beyond the first page.
+Missing or invalid matching evidence blocks recovery. Keep the original qualified
+artifact ID and ZIP digest; do not generate replacement evidence.
+
+Do not infer that the workflow event revision is the recovery checkout.
+These attestations cover CI build artifacts; they do not
 assert byte equality with an independently downloaded Hex release archive.
 
 ### Release requests and recovery
