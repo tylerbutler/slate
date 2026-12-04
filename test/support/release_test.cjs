@@ -5,7 +5,9 @@ const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { test } = require("node:test");
+const { createServer } = require("node:http");
 const { latestRelease, beginPublication, verifyRelease, recordQualification } = require("../../.github/scripts/release.cjs");
+const { verifyHexDocs } = require("../../.github/scripts/verify-hexdocs.cjs");
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -203,6 +205,64 @@ test("publication cannot appoint replacement evidence, and failed Hex lookups bl
     await assert.rejects(qualification(f), pattern);
     assert.equal(f.writes.length, 0);
   }
+});
+
+test("HexDocs verification requires the exact package and version over successful HTTP without redirects", async t => {
+  let status = 200;
+  let body = "<html><head><title>slate \u00b7 v2.2.2</title></head></html>";
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests++;
+    assert.equal(request.url, "/2.2.2/index.html");
+    response.writeHead(status, { location: "/latest/index.html", "content-type": "text/html" });
+    response.end(body);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
+  const fetchDocs = (url, options) => {
+    assert.equal(url, "https://slate.hexdocs.pm/2.2.2/index.html");
+    return fetch(`http://127.0.0.1:${server.address().port}/2.2.2/index.html`, options);
+  };
+  await verifyHexDocs("2.2.2", { fetch: fetchDocs });
+  for (const code of [404, 403, 429, 500, 301, 302, 307, 308]) {
+    status = code;
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs }),
+      new RegExp(`slate v2\\.2\\.2.*https://slate\\.hexdocs\\.pm/2\\.2\\.2/index\\.html.*do not tag.*HTTP ${code}`));
+  }
+  status = 200;
+  for (const page of [
+    "<title>slate \u00b7 v2.2.3</title>",
+    "<title>other \u00b7 v2.2.2</title>",
+    "<title>slate \u00b7 v2.2.2-rc.1</title>",
+    "<html>Not found</html>",
+  ]) {
+    body = page;
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs }), /page does not identify the exact package and version/);
+  }
+  assert.equal(requests, 13);
+});
+
+test("HexDocs verification rejects invalid versions, network failures, and interrupted bodies", async () => {
+  for (const version of [undefined, "", "latest", "../2.2.2", "2.2.2/index.html"]) {
+    await assert.rejects(verifyHexDocs(version, {
+      fetch: () => { assert.fail("Invalid versions must not make HTTP requests"); },
+    }), /exact release version/);
+  }
+  for (const [fetch, message] of [
+    [async () => { throw new Error("connection refused"); }, "connection refused"],
+    [async () => { throw new DOMException("request timed out", "TimeoutError"); }, "request timed out"],
+    [async () => ({ status: 200, text: async () => { throw new Error("body interrupted"); } }), "body interrupted"],
+  ]) {
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch }),
+      new RegExp(`HexDocs for slate v2\\.2\\.2 not verified.*do not tag.*${message}`));
+  }
+  await verifyHexDocs("3.0.0-rc.1", { fetch: async url => {
+    assert.equal(url, "https://slate.hexdocs.pm/3.0.0-rc.1/index.html");
+    return { status: 200, text: async () => "<title>slate \u00b7 v3.0.0-rc.1</title>" };
+  } });
 });
 
 function checkoutFixture(t) {
