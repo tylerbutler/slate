@@ -46,6 +46,7 @@ pub type Model {
   Model(
     store: Store,
     request: request.Id,
+    pending_action: Option(Message),
     screen: Screen,
     notes: List(#(Int, Note)),
     detail_note: Result(Note, Nil),
@@ -348,6 +349,7 @@ pub fn init(store: Store) -> #(Model, Effect(Message)) {
     Model(
       store: store,
       request: request.new(),
+      pending_action: None,
       screen: NoteList,
       notes: [],
       detail_note: Error(Nil),
@@ -466,7 +468,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         False -> #(model, effect.none())
         True ->
           update_current(
-            Model(..model, request: request.next(context)),
+            Model(..model, request: request.next(context), pending_action: None),
             message,
           )
       }
@@ -480,6 +482,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         Model(
           ..model,
           request: request.navigate(model.request),
+          pending_action: None,
           detail_loading: False,
         ),
         message,
@@ -491,10 +494,18 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
     TagChanged(value) -> update_input(model, message, value != model.tag_input)
     SubmitToggleTag(_) if model.tag_input == "" -> #(model, effect.none())
     SubmitCreate | SubmitEdit(_) | SubmitToggleTag(_) | ConfirmDeleteNote(_) ->
-      update_current(
-        Model(..model, request: request.next(model.request)),
-        message,
-      )
+      case model.pending_action == Some(message) {
+        True -> #(model, effect.none())
+        False ->
+          update_current(
+            Model(
+              ..model,
+              request: request.next(model.request),
+              pending_action: Some(message),
+            ),
+            message,
+          )
+      }
   }
 }
 
@@ -508,7 +519,11 @@ fn update_input(
     True -> {
       let #(model, _) =
         update_current(
-          Model(..model, request: request.revise(model.request)),
+          Model(
+            ..model,
+            request: request.revise(model.request),
+            pending_action: None,
+          ),
           message,
         )
       #(model, refresh_detail(model))

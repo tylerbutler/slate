@@ -154,7 +154,10 @@ Tests use isolated directories under `build/` and remove data and sidecars only
 after the owning processes have stopped.
 
 The tests also check how the interfaces handle work that arrives late or
-fails. A late operation result cannot replace a newer draft, request, or
+fails. Both interfaces ignore repeat submissions of the same pending action
+until the draft changes, the user navigates, or the result arrives. A later
+intentional action or a retry after an error can still run.
+A late operation result cannot replace a newer draft, request, or
 screen, including a later visit to the same note. The web server returns
 HTTP 500 if the Lustre runtime is unavailable. If a WebSocket component cannot
 start, it logs the failure and closes the connection. A failed frame send
