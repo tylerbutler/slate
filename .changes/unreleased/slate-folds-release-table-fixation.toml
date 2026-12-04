@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Folds release table fixation after an abort.
+
+Decode errors in `fold` and callback exceptions in `fold` or `fold_results` no longer leave the table fixed or add a persistent link to its process. Cleanup preserves caller-owned fixation, nested folds, and the original callback exception."""
