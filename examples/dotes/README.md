@@ -43,6 +43,14 @@ Then open [http://localhost:3000](http://localhost:3000) in your browser. Uses
 [Lustre](https://hex.pm/packages/lustre) server components — the app runs on the
 server with full DETS access and sends DOM patches to the browser over WebSocket.
 
+The server accepts only `Host: localhost:3000` or `Host: 127.0.0.1:3000` on
+all routes. WebSocket connections also require `Origin: http://localhost:3000`
+or `Origin: http://127.0.0.1:3000`. A missing WebSocket Origin or an unlisted
+Host or Origin receives HTTP 403 before a component starts. Mist rejects
+requests without Host before routing. Other local ports are not trusted.
+These checks block cross-site WebSocket access and DNS rebinding; they do not
+authenticate local programs. Keep the server bound to localhost.
+
 ### CLI
 
 From this directory:

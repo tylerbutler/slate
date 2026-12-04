@@ -94,16 +94,7 @@ pub fn main() -> Nil {
 
 fn start_server(store: Store) -> Result(process.Pid, String) {
   let started =
-    fn(request: http_request.Request(Connection)) -> Response(ResponseData) {
-      case http_request.path_segments(request) {
-        [] -> serve_html()
-        ["lustre", "runtime.mjs"] -> serve_runtime()
-        ["ws"] -> serve_websocket(request, store)
-        _ ->
-          response.new(404)
-          |> response.set_body(mist.Bytes(bytes_tree.new()))
-      }
-    }
+    handle_request(_, store)
     |> mist.new
     |> mist.bind("localhost")
     |> mist.port(3000)
@@ -119,6 +110,64 @@ fn start_server(store: Store) -> Result(process.Pid, String) {
 }
 
 // --- HTTP Handlers ---
+
+/// Route a request only after checking its local Host and WebSocket Origin.
+pub fn handle_request(
+  request: http_request.Request(Connection),
+  store: Store,
+) -> Response(ResponseData) {
+  use <- guard_request(request)
+  case http_request.path_segments(request) {
+    [] -> serve_html()
+    ["lustre", "runtime.mjs"] -> serve_runtime()
+    ["ws"] -> serve_websocket(request, store)
+    _ ->
+      response.new(404)
+      |> response.set_body(mist.Bytes(bytes_tree.new()))
+  }
+}
+
+/// Check the local Host and WebSocket Origin before running a route handler.
+/// Requests outside the header allowlists receive HTTP 403.
+pub fn guard_request(
+  request: http_request.Request(body),
+  next: fn() -> Response(ResponseData),
+) -> Response(ResponseData) {
+  let allowed_host = case single_header(request, "host") {
+    Ok("localhost:3000") | Ok("127.0.0.1:3000") -> True
+    _ -> False
+  }
+  let allowed_origin = case http_request.path_segments(request) {
+    ["ws"] ->
+      case single_header(request, "origin") {
+        Ok("http://localhost:3000") | Ok("http://127.0.0.1:3000") -> True
+        _ -> False
+      }
+    _ -> True
+  }
+
+  case allowed_host && allowed_origin {
+    True -> next()
+    False ->
+      response.new(403)
+      |> response.set_header("content-type", "text/plain")
+      |> response.set_body(mist.Bytes(bytes_tree.from_string("Forbidden")))
+  }
+}
+
+fn single_header(
+  request: http_request.Request(body),
+  name: String,
+) -> Result(String, Nil) {
+  case
+    list.filter(request.headers, fn(header) {
+      string.lowercase(header.0) == name
+    })
+  {
+    [#(_, value)] -> Ok(value)
+    _ -> Error(Nil)
+  }
+}
 
 fn serve_html() -> Response(ResponseData) {
   let page =
