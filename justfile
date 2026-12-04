@@ -1,7 +1,5 @@
 # Gleam Project Tasks
 
-cargo_about_version := "0.9.2"
-
 # === ALIASES ===
 alias b := build
 alias t := test
@@ -31,9 +29,8 @@ native-check:
 
 # Install the pinned notice generator with the native crate's Rust toolchain
 native-license-tools:
-    cd priv/slate_lock/source && \
-        cargo install --locked --version {{cargo_about_version}} --features cli cargo-about && \
-        test "$(cargo about --version)" = "cargo-about {{cargo_about_version}}"
+    mise install cargo:cargo-about
+    test "$(mise exec -- cargo-about --version)" = "cargo-about $(mise current cargo:cargo-about)"
 
 # Refresh crate notices and the native notice manifest
 native-licenses:
