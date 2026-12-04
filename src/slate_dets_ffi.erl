@@ -5,7 +5,7 @@
     open_set_with_access/3, open_bag_with_access/3, open_duplicate_bag_with_access/3,
     open_exclusive_set/3, open_exclusive_bag/3, open_exclusive_duplicate_bag/3,
     close/1, insert/2, insert_new/2, insert_new_object/2,
-    lookup/2, lookup_all/2, delete_key/2, delete_object/2, delete_all/1,
+    lookup/2, lookup_all/2, decode_pair/1, delete_key/2, delete_object/2, delete_all/1,
     member/2, sync/1, fold/3, to_list/1,
     info_size/1, info_file_size/1, info_path/1, table_name/1,
     is_dets_file/1, update_counter/3,
@@ -13,6 +13,11 @@
 ]).
 
 -define(TABLE_NAME_POOL_SIZE, 4096).
+
+%% Primitive decoder boundary: the error payload is the typed placeholder
+%% required by gleam/dynamic/decode.new_primitive_decoder, not decoded data.
+decode_pair({Key, Value}) -> {ok, {Key, Value}};
+decode_pair(_) -> {error, {nil, nil}}.
 
 %% ── Open ────────────────────────────────────────────────────────────────
 
@@ -357,18 +362,28 @@ table_name_atom(Index) ->
 
 %% ── Close / Sync ───────────────────────────────────────────────────────
 
-%% Node-local coordination only, not an OS/file lock. global monitors the
-%% caller and releases on death; trans releases in an after on return/raise.
-%% Infinite retries cannot return 'aborted'. Work stays in the caller so DETS
-%% opener ownership is unchanged. Never nest the same resource (global locks
-%% are not reference-counted), and never run user callbacks under these gates.
+%% Node-local FIFO admission only, not an OS/file lock. Work stays in the
+%% caller so DETS opener ownership is unchanged. Never nest the same resource,
+%% and never run user callbacks under these gates.
 coordinated(Resource, Work) ->
-    global:trans({{?MODULE, Resource}, self()}, Work, [node()]).
+    slate_dets_coordination:with(Resource, Work).
 
 mutate(Name, Work) ->
-    coordinated({mutation, table_name(Name)}, Work).
+    try coordinated({mutation, table_name(Name)}, Work)
+    catch
+        error:{slate_dets_coordination_unavailable, _} = Reason ->
+            {error, translate_table_error(Name, Reason)}
+    end.
 
 close(Name) ->
+    %% The outer path acquisition can fail before reaching the mutation gate.
+    try close_coordinated(Name)
+    catch
+        error:{slate_dets_coordination_unavailable, _} = Reason ->
+            {error, translate_table_error(Name, Reason)}
+    end.
+
+close_coordinated(Name) ->
     %% Always path -> mutation, never the reverse. The lifetime reservation
     %% outlives this caller if it dies while DETS continues flushing the file.
     Path = try slate_dets_lifetime:path(table_name(Name))
@@ -440,10 +455,10 @@ insert_new_unlocked(Name, Objects) ->
     end.
 
 %% For bag tables: rejects duplicate key-value pairs but allows same key
-%% with different values. Checks if the exact object already exists via
-%% dets:match_object before inserting.
+%% with different values. Looks up the literal tuple key, then checks exact
+%% whole-object equality so '_' and '$N' atoms remain literal data.
 %%
-%% NOTE: This is NOT atomic. Between the match_object check and the insert,
+%% NOTE: This is NOT atomic. Between the lookup check and the insert,
 %% another process could insert the same object. In practice the window is
 %% tiny and the consequence is benign: both callers succeed, but DETS's own
 %% bag deduplication ensures only one copy ends up in the table.
@@ -452,11 +467,12 @@ insert_new_unlocked(Name, Objects) ->
 %% Keep that documented check/insert race, but route the write through the
 %% mutation gate. Do not acquire that gate around this call to insert/2.
 insert_new_object(Name, Object) ->
-    try dets:match_object(table_name(Name), Object) of
-        [] ->
-            insert(Name, Object);
-        [_ | _] ->
-            {error, key_already_present};
+    try dets:lookup(table_name(Name), element(1, Object)) of
+        Objects when is_list(Objects) ->
+            case lists:member(Object, Objects) of
+                true -> {error, key_already_present};
+                false -> insert(Name, Object)
+            end;
         {error, Reason} ->
             {error, translate_table_error(Name, Reason)}
     catch
@@ -465,22 +481,21 @@ insert_new_object(Name, Object) ->
 
 %% ── Lookup ──────────────────────────────────────────────────────────────
 
-%% For set tables: returns single value or not_found.
+%% For set tables: returns the whole object for Gleam decoding or not_found.
 lookup(Name, Key) ->
     try dets:lookup(table_name(Name), Key) of
         [] -> {error, not_found};
-        [{_, Value} | _] -> {ok, Value};
+        [Object | _] -> {ok, Object};
         {error, Reason} -> {error, translate_table_error(Name, Reason)}
     catch
         _:Reason -> {error, translate_table_error(Name, Reason)}
     end.
 
-%% For bag/duplicate_bag tables: returns list of values.
+%% For bag/duplicate_bag tables: preserve every whole object for Gleam decoding.
 lookup_all(Name, Key) ->
     try dets:lookup(table_name(Name), Key) of
         Results when is_list(Results) ->
-            Values = [Value || {_, Value} <- Results],
-            {ok, Values};
+            {ok, Results};
         {error, Reason} -> {error, translate_table_error(Name, Reason)}
     catch
         _:Reason -> {error, translate_table_error(Name, Reason)}
@@ -576,17 +591,14 @@ info_file_size(Name) ->
 info_path({slate_exclusive, Name}) ->
     try dets:info(Name, filename) of
         undefined -> {error, table_does_not_exist};
-        Path -> {ok, unicode:characters_to_binary(Path)}
+        Path -> filename_to_utf8(Path)
     catch
         error:Reason -> {error, translate_encoded_error(true, Reason)}
     end;
 info_path(Name) ->
     try dets:info(Name, filename) of
         undefined -> {error, table_does_not_exist};
-        Path when is_list(Path) ->
-            %% Preserve the legacy byte-list filename contract.
-            {ok, list_to_binary(Path)};
-        Path when is_binary(Path) -> {ok, Path};
+        Path when is_list(Path); is_binary(Path) -> filename_to_utf8(Path);
         Other -> {error, unexpected_error({dets_info, filename, Other})}
     catch
         error:Reason -> {error, translate_error(Reason)}
@@ -613,18 +625,26 @@ is_dets_file(Path) ->
     end.
 
 update_counter(Name, Key, Increment) ->
-    mutate(Name, fun() -> validate_counter(Name, Key, Increment) end).
+    %% Counter's typed boundary has its own table-error envelope. Do not feed
+    %% an already translated mutation result back through error translation.
+    try coordinated({mutation, table_name(Name)},
+                    fun() -> validate_counter(Name, Key, Increment) end)
+    catch
+        error:{slate_dets_coordination_unavailable, _} = Reason ->
+            {error, update_counter_table_error(Name, Reason)}
+    end.
 
 validate_counter(Name, Key, Increment) ->
     %% OTP accepts floats and mutates them before returning a float. Check
-    %% first, under the same gate as every Slate writer and close. Retain the
-    %% native atomic increment rather than replacing it with lookup/insert.
+    %% first, requiring an exact key/value pair, under the same gate as every
+    %% Slate writer and close. Retain the native atomic increment rather than
+    %% replacing it with lookup/insert.
     %% Read-only tables must retain OTP's access/storage-error precedence.
     case dets:info(table_name(Name), access) of
         read -> update_counter_unlocked(Name, Key, Increment);
         _ ->
             case lookup(Name, Key) of
-                {ok, Value} when is_integer(Value) ->
+                {ok, {_, Value}} when is_integer(Value) ->
                     update_counter_unlocked(Name, Key, Increment);
                 {ok, _} -> {error, ffi_counter_value_not_integer};
                 {error, Reason} ->
@@ -712,6 +732,8 @@ translate_error({needs_repair, Path}) ->
     contextual_file_error(needs_repair, Path, needs_repair);
 translate_error({slate_dets_lifetime_unavailable, _Reason} = Error) ->
     unexpected_error(Error);
+translate_error({slate_dets_coordination_unavailable, _Reason} = Error) ->
+    unexpected_error(Error);
 translate_error({error, Reason}) -> translate_error(Reason);
 translate_error({Reason, _Context}) -> translate_error(Reason);
 translate_error(Reason) ->
@@ -726,10 +748,11 @@ file_error_kind(efbig) -> file_size_limit_exceeded;
 file_error_kind({error, Reason}) -> file_error_kind(Reason);
 file_error_kind(_) -> unexpected.
 
-contextual_file_error(Kind, Path, Reason) when is_binary(Path) ->
-    contextual_error(Kind, {some, Path}, Reason);
-contextual_file_error(Kind, Path, Reason) when is_list(Path) ->
-    contextual_error(Kind, {some, list_to_binary(Path)}, Reason);
+contextual_file_error(Kind, Path, Reason) when is_binary(Path); is_list(Path) ->
+    case filename_to_utf8(Path) of
+        {ok, Filename} -> contextual_error(Kind, {some, Filename}, Reason);
+        {error, Error} -> Error
+    end;
 contextual_file_error(Kind, undefined, Reason) ->
     contextual_error(Kind, none, Reason);
 contextual_file_error(Kind, {From, To}, Reason) ->
@@ -739,6 +762,13 @@ contextual_file_error(Kind, {From, To}, Reason) ->
 
 contextual_error(Kind, Path, Reason) ->
     {Kind, {file_error_context, Path, format_reason(Reason)}}.
+
+%% OTP reports Unicode code points, even when open received a legacy byte list.
+filename_to_utf8(Path) ->
+    case unicode:characters_to_binary(Path) of
+        Filename when is_binary(Filename) -> {ok, Filename};
+        Error -> {error, unexpected_error({filename_encoding, Path, Error})}
+    end.
 
 table_name({slate_exclusive, Name}) -> Name;
 table_name(Name) -> Name.
@@ -770,4 +800,4 @@ unexpected_error(Reason) ->
     {unexpected_error, format_reason(Reason)}.
 
 format_reason(Reason) ->
-    list_to_binary(io_lib:format("~p", [Reason])).
+    unicode:characters_to_binary(io_lib:format("~p", [Reason])).

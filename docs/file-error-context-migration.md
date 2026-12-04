@@ -1,6 +1,9 @@
 # File error context migration (breaking)
 
-Seven existing `slate.DetsError` constructors now carry one `FileErrorContext`:
+In 1.x, a file error such as `AccessDenied` said what went wrong, but not which
+file or why. A log line could not tell a permission failure on one file from
+a read-only handle on another. slate 2.0 keeps that information: seven existing
+`slate.DetsError` constructors now carry one `FileErrorContext`:
 
 ```gleam
 FileNotFound(FileErrorContext)
@@ -19,6 +22,10 @@ pub type FileErrorContext {
   FileErrorContext(path: Option(String), reason: String)
 }
 ```
+
+The new payload breaks code that matches or builds these constructors. The
+sections below show each change, then describe what the context contains and
+what stays the same.
 
 ## Update patterns
 
@@ -62,6 +69,8 @@ case context.path {
 
 ## Update constructed errors
 
+Code that builds these errors must now supply context too.
+
 Before:
 
 ```gleam
@@ -85,6 +94,8 @@ the record, or propagate the original error unchanged.
 
 ## Context contract
 
+Once you have the context, use it only for what it promises:
+
 - `path` is the filename in the OTP error, not an internal table-name atom.
   Opens normally report the absolute, normalized path that slate passes to OTP.
   For a pathless `incompatible_arguments` error during open, slate retains that
@@ -103,6 +114,13 @@ the record, or propagate the original error unchanged.
   Other errors retain their OTP tag, such as `"access_mode"`,
   `"type_mismatch"`, `"keypos_mismatch"`, `"incompatible_arguments"`, or `"needs_repair"`.
   No expected/actual table type is invented when OTP supplies neither.
+- Filenames from OTP are encoded as UTF-8 in `path` and `TableInfo.file_path`,
+  including paths under a Unicode working directory. File errors retain their
+  category rather than becoming `TableDoesNotExist` during filename conversion.
+  An invalid filename encoding returns `UnexpectedError`.
+  This corrects reporting only: it does not change how input paths are decoded
+  or rename files created by earlier versions. A non-ASCII input path can still
+  name a different file, so its reported filename need not match the input.
 - The DETS allocator's `no_more_space_on_file` reason maps to
   `FileSizeLimitExceeded`, as does the existing `efbig` file error.
 - Unknown reasons remain `UnexpectedError`; they are not silently treated as

@@ -67,16 +67,20 @@ APM writes skills to `.claude/skills/` and `.agents/skills/`, and agents to
 | Vulnerability report | `just audit-vulns` | Report known vulnerabilities through OSV.dev |
 | Audit check | `just audit-check` | Enforce the licence policy and vulnerability threshold |
 | Docs | `just docs` | Build documentation |
-| Changelog entry | `just change Fixed "Fixed a lookup error."` | Create a Trellis TOML fragment |
+| Changelog entry | `just change Fixed "<Markdown body>"` | Create a Trellis TOML fragment |
 | Changelog preview | `just changelog-preview` | Preview the next version without writing files |
 | Release PR | `just release-pr [pre] [version] [replace]` | Request coordinated preparation on main |
 | Release recovery | `just release-recover <pr-number>` | Recover publication at a merged release PR's revision |
 | Release checks | `just release-check` | Check release coordination without remote writes |
-| Native CLI checks | `just release-cli-check` | Exercise the pinned Trellis against local Git and a loopback API |
 | Clean | `just clean` | Remove build artifacts |
 | Workspace health | `just doctor` | Check Trellis configuration and changelog fragments |
 | CI | `just ci` | Run all CI checks (doctor, format, check, test, build) |
 | Main | `just main` | Extended checks for main branch |
+
+Use the shared `changelog-authoring` skill for release notes. Each fragment body
+starts with a complete sentence in a `####` heading, followed by a blank line
+and explanatory paragraphs. Trellis renders the body as written and adds blank
+lines between entries. Automatic dependency entries use the same format.
 
 `just test` builds the native component before tests. `just ci` also checks
 native formatting, clippy, and license notices. Run it before opening a PR.
@@ -92,6 +96,22 @@ actual DETS process lifetimes. OTP can remove a table name before its final clos
 finishes, so absence from `dets:all()` does not mean the file is safe to reopen.
 The FFI keeps native opens in the caller and uses path-before-mutation lock order
 for explicit closes.
+
+`src/slate_dets_coordination.erl` queues node-local lock requests in arrival
+order. It monitors holders and waiting callers, removes dead waiters, and hands
+each lock to the next caller on release or holder death. Only lock bookkeeping
+runs in this service; DETS operations stay in the caller. A blocked table does
+not block another table. Never nest the same resource or run user callbacks
+under these locks.
+
+The coordination service also uses a temporary `kernel_safe_sup` child and a
+fixed VM-lifetime marker. If it fails, new lock requests fail closed: a
+replacement must not grant locks while old holders can still run. Opens,
+writes, and closes then return `UnexpectedError` (wrapped in `TableError` for
+counters); reads remain available. Restart the VM to recover. Do not erase
+either service marker. Adopt this change in a fresh VM; do not hot-load it
+while callers still use the old locks. No public API or data-file migration is
+required.
 
 The lifetime service starts as a temporary child of `kernel_safe_sup`. One fixed
 `persistent_term` marker prevents an empty-state restart after service failure.
@@ -265,11 +285,15 @@ entries instead of adding them.
 The release workflow serializes preparation, publication, and recovery in one
 non-cancelling queue. On a push to `main`, it checks the previous release's
 completion before running `trellis release pr --base main --branch release/next`.
-Preparation, publication, and tagging call Trellis directly. The GitHub helper
-only selects trusted release revisions and tracks publication/recovery state.
+The push for the latest release merge does no work. Its merged-PR event handles
+publication, regardless of which event runs first. Later pushes and manual
+preparation still reject an incomplete release.
+Workflow job conditions route preparation and publication to separate jobs,
+which call Trellis directly. `.github/scripts/release.cjs` checks cross-run
+release state and original SBOM evidence; it does not dispatch workflow events.
 Trellis updates the release PR with the version in `gleam.toml`, new sections
 in `.changes/slate/`, and the generated `CHANGELOG.md`. It removes the
-fragments it has consumed. Trellis 1.3 stores pending release intent in
+fragments it has consumed. Trellis stores pending release intent in
 `.changes/release.toml`. Refreshes resume that intent and skip unchanged content.
 It also updates the locked Slate version in
 `examples/dotes/manifest.toml` without downloading or updating Hex dependencies.
@@ -277,11 +301,12 @@ The example's release exclusion keeps its version unchanged and prevents
 example tags or Hex publication.
 
 Merge that PR to qualify its exact merge revision through the reusable CI
-workflow. Publication then assembles the qualified native files, publishes Slate
-to Hex, and creates the `v<version>` tag and GitHub Release from the matching
+workflow. Publication restores native inputs from the signed qualified Hex
+archive, publishes Slate to Hex, and creates the `v<version>` tag and GitHub Release from the matching
 changelog section. A tag push does not start another publication. The workflow
-validates the current same-repository merged PR, its ancestry on main, and any
-existing tag before publication. It rejects recovery of a superseded release.
+validates the current same-repository merged PR and its ancestry on main before
+publication. It rejects recovery of a superseded release. Trellis checks exact
+tags against the approved checkout before GitHub Release finalization.
 
 The workflows use `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` to prepare PRs,
 `HEXPM_API_KEY` for Hex, and the workflow token for tags, GitHub Releases, and
@@ -292,10 +317,25 @@ credentials and access remain prerequisites. No new approval environment is
 required.
 
 CI builds and runs native/session/package proofs on Linux glibc x64 and ARM64,
-macOS x64 and ARM64, and Windows x64. The publish job collects those artifacts
-from the same workflow run and checks the complete set before Hex packaging.
-CI also builds a complete Hex archive on Linux and runs its consumer, shipment,
+macOS x64 and ARM64, and Windows x64. CI assembles all five artifacts
+into the complete Hex archive on Linux, then runs its consumer, shipment,
 and relocated-escript proofs on Windows.
+
+For ordinary PRs, CI runs this matrix and its Hex/Windows package jobs for
+Erlang or Rust source, the Gleam native bindings and error types
+(`src/slate.gleam`, `src/slate/exclusive.gleam`, and
+`src/slate/internal/exclusive_session.gleam`), or native build and package
+inputs. Those inputs include `priv/`, Cargo
+configuration, Gleam manifests and lockfiles, `.mise.toml`, `.gitattributes`,
+`.gitignore`, `LICENSE`, `justfile`, CI actions/workflows/scripts, and
+`test/support/`.
+Other paths, including ordinary Gleam source and tests, documentation, the
+website, and changelogs, skip the matrix and its dependent package jobs.
+Test still builds the host-native component and runs the integration tests;
+Docs still builds the API documentation. Main pushes, manual CI runs, and
+release qualification or recovery run the full chain. An explicit release
+revision overrides PR path filtering.
+
 Use `just native-package-check path/to/slate-version.tar` to check an existing
 archive without exporting one.
 Linux builds use Ubuntu 22.04 (glibc 2.35); macOS builds use a 15.0 deployment
@@ -354,25 +394,35 @@ archive, conflicting marker, changed bytes, or unavailable attestation blocks
 recovery. Keep the original artifact within GitHub's configured retention period;
 do not substitute regenerated Syft output or appoint a replacement qualification.
 
+The publisher verifies the qualified archive's signed source-checkout revision
+before it reads the package or restores native inputs. It downloads that archive
+from the current qualification run, compares its SBOMs with the original documents,
+and restores `priv/slate_lock` without repeating the platform/package proofs.
+Trellis still runs Gleam's build, tests, and package export when publishing;
+these attestations do not assert identical native bytes in the published Hex archive.
 The publisher restores the original documents into `priv/sbom` before package
 export and publication. It compares SBOM bytes from any already-published Hex
 package before proceeding, including recovery when Trellis skips publication.
 After publication it downloads the Hex archive and compares both documents
 again before tagging. Missing or different packaged bytes block completion.
 
-After Hex and native tag/release creation, the coordinator verifies the exact
-remote tag even when Trellis has no pending tag work. It compares both existing
-SBOM assets with the original bytes before any upload, uploads only missing
-assets without clobbering, then downloads and compares both final assets before
-recording completion. A partial upload can
-leave a visible GitHub Release with incomplete assets; recover the same approved
-revision. Byte mismatches require investigation, not asset replacement.
+After the published Hex SBOM comparison, Trellis 1.8 creates the exact tag and
+GitHub Release with both original documents:
 
-This interim flow requires GitHub to permit asset additions to a published
-release. If release immutability prevents additions, release remains incomplete;
-Trellis needs draft/upload/finalization support before that policy can work.
-Do not change repository settings as a workaround. Native asset coordination is
-tracked in [tylerbutler/trellis#163](https://github.com/tylerbutler/trellis/issues/163).
+```sh
+trellis tag create --github-release --package slate \
+  --asset priv/sbom/slate-gleam.cdx.json \
+  --asset priv/sbom/slate-native.cdx.json
+```
+
+Trellis checks the committed version and local/remote exact tags against `HEAD`.
+It checks existing asset contents before uploads, reuses matching assets, and
+rejects conflicts. New releases start as drafts; Trellis verifies all required
+assets before finalization. A failed upload leaves a recoverable draft.
+Retry at the same approved revision with the original documents.
+Do not pass `--replace-assets` or use `gh --clobber`.
+Trellis records required asset hashes and the revision in the release notes;
+keep that hidden comment. Byte mismatches require investigation, not replacement.
 
 ### Build attestations
 
@@ -433,17 +483,37 @@ Recovery reruns qualification at that revision, skips an already published Hex
 version, and reconciles tags/releases and the original SBOM assets. It records
 completion only after Hex, tagging, and both matching attachments succeed.
 Completed recovery requests do not publish or prepare again.
-Releases shipped before these statuses existed count as complete only when their
-tag resolves to the merge SHA and both their GitHub Release and Hex version exist.
-API/authentication failures fail the completion check instead of assuming success.
+The publication job reserves its revision once. The helper rechecks the latest
+trusted merge, main ancestry, completion state, and canonical evidence before Hex publication.
+Qualification recording does not select or reserve the release again.
+API/authentication failures block the operation instead of assuming success.
 
-Trellis 1.3 can fail a refresh if GitHub's PR head has not caught up with a branch
+Trellis can fail a refresh if GitHub's PR head has not caught up with a branch
 push. Do not bypass its revision checks. Once the API shows the current head,
 an explicit replacement with the intended target can refresh the PR again.
-`just release-cli-check` covers healthy refreshes and this stale-head rejection
-against a local API; it does not prove hosted API timing or credential validity.
 Runner loss or cancellation can leave the status pending; use the same recovery
 path. Do not create tags manually to trigger publication.
+
+### Why Slate keeps `release.cjs`
+
+GitHub job conditions select ordinary main pushes for preparation and trusted
+release-PR merges or recovery requests for publication. The preparation job skips
+the release merge's companion push before requesting an App token. `needs`
+orders qualification and publication, and the final job records their actual
+outcomes through the GitHub REST API.
+
+The shared queue serializes runs but does not stop a new run after an earlier
+run fails. `release.cjs` supplies that cross-run policy: preparation requires the
+previous release to be complete, and publication/recovery must target the latest
+merged release PR at its original SHA. It also records and validates the original
+SBOM artifact identity across retries. Trellis validates the checkout and asset
+files it receives; it does not select an older approved checkout or remember
+which qualification artifact Slate originally approved.
+
+These are Slate policies, not requirements for calling Trellis. Removing the
+helper without equivalent checks would relax failed-release blocking,
+superseded-release protection, and original-evidence recovery. Keep native
+workflow routing, job ordering, and Trellis command behavior out of this helper.
 
 The old `just changelog` merge-only recipe has no Trellis equivalent; use the release
 PR flow to generate the changelog and bump the version together.

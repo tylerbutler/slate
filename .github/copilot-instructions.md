@@ -71,6 +71,10 @@ Missing-entry reminders are advisory; invalid fragments fail CI. Preview version
 with `just changelog-preview`. Preserve the kind-to-version rules in
 `gleam.toml`.
 
+Use the shared `changelog-authoring` skill. Fragment bodies contain their own
+`####` sentence heading, a blank line, and explanatory paragraphs. The renderer
+passes the body through without adding a heading.
+
 Trellis updates the release PR on `release/next`, batches sections under
 `.changes/slate/`, and generates `CHANGELOG.md`. Do not edit the generated
 changelog to add entries. Commitlint accepts Trellis's
@@ -83,6 +87,9 @@ Release CI qualifies the exact merge SHA and all five native targets before Hex
 publication, then creates tags/GitHub Releases. Never bypass a failed native proof.
 Use `just release-recover <pr-number>` for incomplete publication; do not tag
 current main as a recovery shortcut or change repository secrets/settings.
+Route preparation and publication with workflow job conditions and `needs`.
+Keep `release.cjs` limited to cross-run recovery policy and original SBOM evidence;
+it must not dispatch workflow events or wrap Trellis commands.
 
 `just build` and `just build-strict` generate separate Gleam and Rust CycloneDX
 JSON SBOMs with the pinned native licence_audit and Syft tools. They are
@@ -96,5 +103,6 @@ documents and records the original `slate-sbom`
 artifact ID and ZIP digest in `trellis/sbom-qualification`. Recovery must retain
 that identity and exact approved revision. Missing/expired evidence or differing
 bytes blocks recovery; do not regenerate replacements. Compare both existing
-release assets before uploading only missing assets, without clobbering, and
-record completion only after both final attachments match.
+release assets through Trellis 1.8's package-scoped required assets and draft
+finalization; never replace conflicting assets. Verify the qualified archive's
+signed source-checkout revision before restoring its native inputs.
