@@ -8,7 +8,6 @@ Tool versions are managed with [mise](https://mise.jdx.dev/) (see `.mise.toml`).
 mise install
 just deps
 just native-build
-just native-license-tools
 ```
 
 Exclusive-session source builds require Rust/Cargo 1.91. The native crate pins
@@ -54,7 +53,6 @@ APM writes skills to `.claude/skills/` and `.agents/skills/`, and agents to
 | SBOM package check | `just sbom-package-check path/to/slate-version.tar` | Compare packaged SBOM bytes with the qualified documents |
 | Native build | `just native-build` | Build the current supported target into `priv/slate_lock/` |
 | Native check | `just native-check` | Check Rust formatting, clippy, and native unit tests |
-| Notice tools | `just native-license-tools` | Install the pinned cargo-about generator |
 | Refresh notices | `just native-licenses` | Generate crate notices and update their manifest |
 | Check notices | `just native-licenses-check` | Run notice tests and check for drift without writing files |
 | Native package proof | `just native-package-check [archive]` | Load from an extracted Hex package, shipment, and relocated escript |
@@ -138,8 +136,8 @@ Mise manages the cargo-about version in `.mise.toml` and builds it with the
 Rust toolchain from `priv/slate_lock/source/rust-toolchain.toml`.
 CI reuses the installed tool through the shared mise-action cache, whose
 exact key includes the runner platform, image, mise configuration, and Rust
-toolchain pin. `just native-license-tools` installs the configured tool if
-needed and checks its version. Pull-request caches use GitHub's merge-ref
+toolchain pin. `mise install` installs the generator with the other tools.
+Pull-request caches use GitHub's merge-ref
 scope; main and release jobs cannot restore those entries.
 Notice refresh removes obsolete files from the generated `licenses/`
 directory. Check mode rejects extra files without changing them.

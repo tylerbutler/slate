@@ -150,9 +150,8 @@ jobs:
             python -c 'import json, sys; paths = [item["executable"] for item in map(json.loads, sys.stdin) if item.get("reason") == "compiler-artifact" and item.get("executable") and item.get("profile", {}).get("test")]; assert len(paths) == 1, paths; print(paths[0])')"
           sudo -n unshare --mount --fork --propagation private -- \
             env SLATE_PRIVATE_MOUNT_NAMESPACE=1 "$binary" --ignored
-      - name: Install and verify native notice generator
+      - name: Show native notice generator
         run: |
-          just native-license-tools
           mise which cargo-about
           cargo-about --version
       - name: Check native license notices
