@@ -267,9 +267,13 @@ assert_cli_output(Case, Stdout, Stderr) ->
 %% Node is already a repository tool. Its child_process pipes capture the real
 %% OS streams separately, without replacing Gleam IO or merging stderr. The
 %% small line protocol is test-only; argv is passed directly, never via a shell.
-cli_vm(Case, Path, Check) ->
-    Erl = os:find_executable("erl", filename:join(code:root_dir(), "bin")),
-    Paths = [filename:absname(P) || P <- code:get_path(), filelib:is_dir(P)],
+cli_vm(Case, Directory, Check) ->
+    %% Gleam strings are binaries; port environment values require charlists.
+    Path = unicode:characters_to_list(Directory),
+    Erl = require_cli_executable("erl",
+        os:find_executable("erl", filename:join(code:root_dir(), "bin"))),
+    Paths = [unicode:characters_to_list(filename:absname(P))
+             || P <- code:get_path(), filelib:is_dir(P)],
     ok = filelib:ensure_dir(filename:join(Path, "cli-verified")),
     Eval = lists:flatten(io_lib:format("entrypoint_test_ffi:cli_main(~w, ~w).",
                                       [Case, unicode:characters_to_binary(Path)])),
@@ -288,7 +292,7 @@ cli_vm(Case, Path, Check) ->
         "c.on('close',(code,signal)=>{clearTimeout(timer);"
         "process.stdin.destroy();process.stdout.write('C\\n');"
         "process.exitCode=signal?124:(code===null?125:code);});",
-    Node = os:find_executable("node"),
+    Node = require_cli_executable("node", os:find_executable("node")),
     Port = open_port({spawn_executable, Node},
         [binary, exit_status, use_stdio, {line, 65536},
          {cd, Path}, {env, [{"ERL_CRASH_DUMP", filename:join(Path, "erl_crash.dump")}]},
@@ -306,6 +310,11 @@ cli_vm(Case, Path, Check) ->
         finish_cli_vm(Port, Path),
         cleanup_cli_directory(Path)
     end.
+
+require_cli_executable(Name, false) ->
+    error({cli_executable_not_found, Name});
+require_cli_executable(_Name, Path) ->
+    Path.
 
 finish_cli_vm(Port, Path) ->
     try
