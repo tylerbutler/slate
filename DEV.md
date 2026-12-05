@@ -25,6 +25,18 @@ The shared `.github/actions/setup-mise` action installs and caches these tools.
 CI and publish jobs install all configured tools; PR and release jobs install
 only Node.js or Trellis as needed.
 
+The GitHub tools specify exact release assets and SHA-256 checksums for all
+five CI platforms in `.mise.toml`. Review asset names and digests from the
+upstream release when updating a version. Mise verifies these checksums
+before extracting the tools. The licence_audit Linux pins also cover musl.
+Normal CI caches `build/packages` and Gleam downloads. Release verification
+and publishing skip this cache. The Cargo cache stores registry/git inputs,
+not `build/native`.
+
+PR title validation uses the root `package-lock.json` with
+`npm ci --ignore-scripts`. Update both exact commitlint versions in
+`package.json`, then regenerate the lockfile with lifecycle scripts disabled.
+
 Rebar3 builds the Erlang HTTP dependencies in `examples/dotes`. The mise
 configuration includes it so a clean example build does not depend on a
 previously compiled dependency cache.
@@ -338,7 +350,7 @@ Other paths, including ordinary Gleam source and tests, documentation, the
 website, and changelogs, skip the matrix and its dependent package jobs.
 Test still builds the host-native component and runs the integration tests;
 Docs still builds the API documentation. Main pushes, manual CI runs, and
-release qualification or recovery run the full chain. An explicit release
+release verification or recovery run the full chain. An explicit release
 revision overrides PR path filtering.
 
 Use `just native-package-check path/to/slate-version.tar` to check an existing
@@ -387,7 +399,7 @@ or a vulnerability service. Its inventory does not assert downloaded Rust crate
 hashes; the Cargo.lock hash binds the locked checksums. Its timestamp and serial
 metadata can change between generations.
 
-Release qualification creates detached signed GitHub attestations for both
+Release verification creates detached signed GitHub attestations for both
 documents; the JSON files contain no embedded signatures. Its final step records
 the original artifact ID and ZIP SHA-256 in the `trellis/sbom-qualification` status on the
 approved merge revision before qualification can succeed or Hex can publish.
@@ -441,13 +453,13 @@ keep that hidden comment. Byte mismatches require investigation, not replacement
 
 ### Build attestations
 
-After all CI jobs pass, trusted main builds and merged-release qualification
+After all CI jobs pass, trusted main builds and merged-release verification
 generate attestations for the five native binaries, complete Hex archive, and
 both SBOM documents.
 Unmerged PR builds do not run the signing job. Only the signing job receives
 `id-token: write` and `attestations: write`; the release caller grants these
-permissions to the reusable workflow. A signing failure blocks release
-qualification. Attestations use GitHub OIDC and do not require another secret.
+permissions to the reusable workflow. A signing failure blocks the release.
+Attestations use GitHub OIDC and do not require another secret.
 
 `actions/attest` stores SLSA build provenance in GitHub's attestation service.
 The provenance identifies the workflow event revision. A separate signed
