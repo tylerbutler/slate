@@ -82,6 +82,8 @@ jobs:
 
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
 
       - name: Check workspace
         run: trellis doctor --format github
@@ -130,6 +132,8 @@ jobs:
           persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
       - name: Setup pinned Rust
         run: rustup show active-toolchain
         working-directory: priv/slate_lock/source
@@ -205,6 +209,8 @@ jobs:
           persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
       - name: Collect same-revision native artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
         with:
@@ -271,6 +277,8 @@ jobs:
           persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
       - name: Download complete Hex archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
         with:
@@ -380,6 +388,8 @@ jobs:
 
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
 
       - name: Build documentation
         run: just docs

@@ -29,8 +29,9 @@ The GitHub tools specify exact release assets and SHA-256 checksums for all
 five CI platforms in `.mise.toml`. Review asset names and digests from the
 upstream release when updating a version. Mise verifies these checksums
 before extracting the tools. The licence_audit Linux pins also cover musl.
-CI caches dependency downloads, not `build/packages` or `build/native`.
-New cache prefixes prevent restoration of older caches with build output.
+Normal CI caches `build/packages` and Gleam downloads. Release qualification
+and publishing skip this cache. The Cargo cache stores registry/git inputs,
+not `build/native`.
 
 PR title validation uses the root `package-lock.json` with
 `npm ci --ignore-scripts`. Update both exact commitlint versions in
