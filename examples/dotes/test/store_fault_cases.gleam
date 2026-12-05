@@ -11,7 +11,11 @@ import slate/exclusive
 import store_test_helper as helper
 
 pub fn run(fault: helper.Fault, path: String) -> Nil {
-  helper.install(fault)
+  case fault {
+    // The CLI case patches only argv.load and store.open in its private VM.
+    helper.CliCommands -> Nil
+    _ -> helper.install(fault)
+  }
   case fault {
     helper.CleanupFailures -> cleanup_failures(path)
     helper.NestedStartupFailure -> nested_startup_failure(path)
@@ -27,8 +31,76 @@ pub fn run(fault: helper.Fault, path: String) -> Nil {
     | helper.TuiStartupExit
     | helper.WebRuntimeExit
     | helper.TuiRuntimeExit -> helper.exercise_entrypoint(fault, path)
+    helper.CliCommands -> helper.exercise_entrypoint(fault, path)
   }
   helper.assert_no_protocol_leaks()
+}
+
+pub fn cli_commands(path: String) -> Nil {
+  let usage = helper.cli_command([])
+  assert string.contains(usage, "dotes create \"Title\" \"Body\"")
+  assert string.contains(usage, "dotes save <id>")
+  let empty = helper.cli_command(["show"])
+  assert string.contains(empty, "No notes yet.")
+  assert string.contains(empty, "dotes create \"Title\" \"Body\"")
+
+  assert helper.cli_command(["create", "original title", "first body"])
+    == "✓ Created note #1\n"
+  let assert Ok(client) = store.open_in(path)
+  let assert Ok(note) = store.get_note(client, 1)
+  assert note.title == "original title"
+  assert note.body == "first body"
+  // Give the original nonempty history and tags so accidental edits or resets
+  // cannot pass a comparison of empty supplementary sections.
+  let assert Ok(Nil) = store.update_note(client, 1, "original body")
+  let assert Ok(True) = store.toggle_tag(client, 1, "keep")
+  let assert Ok(original) = store.get_detail(client, 1)
+  let assert Ok([first_revision]) = original.history
+  assert first_revision.body == "first body"
+  assert original.tags == Ok(["keep"])
+  let assert Ok(Nil) = store.close(client)
+
+  assert helper.cli_command(["create", "1", "numeric title body"])
+    == "✓ Created note #2\n"
+  let assert Ok(client) = store.open_in(path)
+  assert store.get_detail(client, 1) == Ok(original)
+  let assert Ok(numeric) = store.get_detail(client, 2)
+  assert numeric.note.title == "1"
+  assert numeric.note.body == "numeric title body"
+  assert numeric.tags == Ok([])
+  assert numeric.history == Ok([])
+  let assert Ok(Nil) = store.close(client)
+
+  assert helper.cli_command(["save", "1", "legacy updated body"])
+    == "✓ Updated note #1\n"
+  let assert Ok(client) = store.open_in(path)
+  let assert Ok(updated) = store.get_detail(client, 1)
+  assert updated.note
+    == store.Note(..original.note, body: "legacy updated body")
+  assert updated.tags == original.tags
+  let assert Ok(history) = updated.history
+  assert list.length(history) == 2
+  assert list.contains(history, first_revision)
+  assert list.map(history, fn(revision) { revision.body })
+    |> list.sort(string.compare)
+    == ["first body", "original body"]
+  assert store.get_detail(client, 2) == Ok(numeric)
+  let assert Ok(Nil) = store.close(client)
+
+  assert helper.cli_command(["save", "legacy title", "legacy created body"])
+    == "✓ Created note #3\n"
+  let assert Ok(client) = store.open_in(path)
+  assert store.get_detail(client, 1) == Ok(updated)
+  assert store.get_detail(client, 2) == Ok(numeric)
+  let assert Ok(legacy) = store.get_detail(client, 3)
+  assert legacy.note.title == "legacy title"
+  assert legacy.note.body == "legacy created body"
+  assert legacy.tags == Ok([])
+  assert legacy.history == Ok([])
+  let assert Ok(notes) = store.list_notes(client)
+  assert list.length(notes) == 3
+  let assert Ok(Nil) = store.close(client)
+  Nil
 }
 
 fn seeded(path: String) -> store.Store {
