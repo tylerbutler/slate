@@ -220,12 +220,23 @@ pub fn update(
   message: Message,
 ) -> #(Model, List(fn() -> Message)) {
   case message {
+    NoteDetailLoaded(context, _, _) | TagToggled(context, _, _) ->
+      case request.same_request(context, model.request) {
+        False -> #(model, [])
+        True ->
+          update_current(
+            Model(
+              ..model,
+              request: request.next(model.request),
+              pending_action: None,
+            ),
+            message,
+          )
+      }
     NotesLoaded(context, _)
-    | NoteDetailLoaded(context, _, _)
     | NoteCreated(context, _)
     | NoteUpdated(context, _, _)
-    | NoteDeleted(context, _)
-    | TagToggled(context, _, _) ->
+    | NoteDeleted(context, _) ->
       case context == model.request {
         False -> #(model, [])
         True ->
@@ -279,18 +290,15 @@ fn update_input(
 ) -> #(Model, List(fn() -> Message)) {
   case changed {
     False -> #(model, [])
-    True -> {
-      let #(model, _) =
-        update_current(
-          Model(
-            ..model,
-            request: request.revise(model.request),
-            pending_action: None,
-          ),
-          message,
-        )
-      #(model, refresh_detail(model))
-    }
+    True ->
+      update_current(
+        Model(
+          ..model,
+          request: request.revise(model.request),
+          pending_action: None,
+        ),
+        message,
+      )
   }
 }
 
@@ -500,7 +508,7 @@ fn update_current(
       [],
     )
 
-    TagToggled(_, id, result) ->
+    TagToggled(context, id, result) ->
       case model.screen {
         NoteDetail(current_id) if current_id == id ->
           case result {
@@ -509,10 +517,14 @@ fn update_current(
                 True -> "Tag added"
                 False -> "Tag removed"
               }
+              let tag_input = case context.revision == model.request.revision {
+                True -> ""
+                False -> model.tag_input
+              }
               #(
                 Model(
                   ..model,
-                  tag_input: "",
+                  tag_input: tag_input,
                   status: Success(message),
                   detail_loading: True,
                 ),

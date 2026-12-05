@@ -398,7 +398,13 @@ pub fn tui_same_note_revisit_and_form_revision_test() -> Nil {
   let #(newer, _) = tui.update(revised, tui.SubmitToggleTag(1))
   let #(away, _) = tui.update(pending, tui.GoToList)
   let #(revisited, _) = tui.update(away, tui.GoToDetail(1))
-  list.each([revised, newer, revisited], fn(current) {
+  let assert #(tagged, [_]) = tui.update(revised, toggled)
+  assert tagged.tag_input == "keep tag"
+  assert tagged.status == tui.Success("Tag added")
+  let #(retyped, _) = tui.update(revised, tui.TagChanged("tag"))
+  let assert #(tagged, [_]) = tui.update(retyped, toggled)
+  assert tagged.tag_input == "tag"
+  list.each([newer, away, revisited], fn(current) {
     let assert #(unchanged, []) = tui.update(current, toggled)
     assert unchanged == current
   })
@@ -431,7 +437,14 @@ pub fn web_same_note_revisit_and_form_revision_test() -> Nil {
   let #(newer, _) = web.update(revised, web.SubmitToggleTag(1))
   let #(away, _) = web.update(pending, web.GoToList)
   let #(revisited, _) = web.update(away, web.GoToDetail(1))
-  list.each([revised, newer, revisited], fn(current) {
+  let #(tagged, refresh) = web.update(revised, toggled)
+  assert tagged.tag_input == "keep tag"
+  assert tagged.status == web.Success("Tag added")
+  let assert Ok(web.NoteDetailLoaded(_, 1, Ok(_))) = run_effect(refresh)
+  let #(retyped, _) = web.update(revised, web.TagChanged("tag"))
+  let #(tagged, _) = web.update(retyped, toggled)
+  assert tagged.tag_input == "tag"
+  list.each([newer, away, revisited], fn(current) {
     let #(unchanged, ignored) = web.update(current, toggled)
     assert unchanged == current
     assert run_effect(ignored) == Error(Nil)
@@ -717,12 +730,22 @@ pub fn web_same_value_callbacks_keep_submissions_test() -> Nil {
   assert run_effect(ignored) == Error(Nil)
 }
 
-pub fn tui_tag_draft_replaces_pending_refresh_test() -> Nil {
-  with_store(assert_tui_tag_refresh(_, False))
-  with_partial_store(False, True, assert_tui_tag_refresh(_, True))
+pub fn tui_tag_draft_preserves_pending_refresh_test() -> Nil {
+  list.each([True, False], fn(before_reply) {
+    with_store(assert_tui_tag_refresh(_, False, before_reply))
+    with_partial_store(False, True, assert_tui_tag_refresh(
+      _,
+      True,
+      before_reply,
+    ))
+  })
 }
 
-fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
+fn assert_tui_tag_refresh(
+  store: store.Store,
+  history_fails: Bool,
+  before_reply: Bool,
+) -> Nil {
   let #(initial, _) = tui.init(store)
   let assert #(loading, [load]) = tui.update(initial, tui.GoToDetail(1))
   let #(loaded, _) = tui.update(loading, load())
@@ -730,18 +753,43 @@ fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   let assert #(pending, [toggle]) = tui.update(tagging, tui.SubmitToggleTag(1))
   let assert #(focused, []) = tui.update(pending, tui.TagChanged("added"))
   assert focused == pending
-  let assert #(tagged, [old_refresh]) = tui.update(focused, toggle())
+  let toggled = toggle()
+  let assert #(focused, []) = case before_reply {
+    True -> tui.update(focused, tui.TagChanged("next draft"))
+    False -> #(focused, [])
+  }
+  let assert #(tagged, [refresh]) = tui.update(focused, toggled)
   assert tagged.detail_loading
-  assert tagged.tag_input == ""
-  let assert #(unchanged, []) = tui.update(tagged, tui.SubmitToggleTag(1))
-  assert unchanged == tagged
-  let assert #(draft, [refresh]) =
-    tui.update(tagged, tui.TagChanged("next draft"))
+  assert tagged.tag_input
+    == case before_reply {
+      True -> "next draft"
+      False -> ""
+    }
+  case before_reply {
+    False -> {
+      let assert #(unchanged, []) = tui.update(tagged, tui.SubmitToggleTag(1))
+      assert unchanged == tagged
+    }
+    True -> Nil
+  }
+  let draft =
+    list.fold(["n", "ne", "next draft"], tagged, fn(model, text) {
+      let assert #(draft, []) = tui.update(model, tui.TagChanged(text))
+      assert draft.detail_loading
+      draft
+    })
   let assert #(focused, []) = tui.update(draft, tui.TagChanged("next draft"))
   assert focused == draft
-  let old_result = old_refresh()
-  let assert #(unchanged, []) = tui.update(draft, old_result)
-  assert unchanged == draft
+  let refreshed_result = refresh()
+  let #(away, _) = tui.update(draft, tui.GoToList)
+  let #(other_note, _) = tui.update(draft, tui.GoToDetail(2))
+  let #(revisited, _) = tui.update(away, tui.GoToDetail(1))
+  list.each([away, other_note, revisited], fn(current) {
+    list.each([toggled, refreshed_result], fn(completion) {
+      let assert #(unchanged, []) = tui.update(current, completion)
+      assert unchanged == current
+    })
+  })
   let #(new_submission, _) = tui.update(draft, tui.SubmitToggleTag(1))
   let assert #(failed, [recover]) =
     tui.update(
@@ -753,7 +801,7 @@ fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   assert recovered.tag_input == "next draft"
   let assert Ok(recovered_tags) = recovered.detail_tags
   assert list.contains(recovered_tags, "added")
-  let assert #(refreshed, []) = tui.update(draft, refresh())
+  let assert #(refreshed, []) = tui.update(draft, refreshed_result)
   assert !refreshed.detail_loading
   assert refreshed.tag_input == "next draft"
   assert refreshed.status == tui.Success("Tag added")
@@ -773,19 +821,29 @@ fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
       assert refreshed.detail_history == Ok([])
     }
   }
-  let assert #(unchanged, []) = tui.update(refreshed, old_result)
+  let assert #(unchanged, []) = tui.update(refreshed, refreshed_result)
   assert unchanged == refreshed
   let assert #(next_draft, []) =
     tui.update(refreshed, tui.TagChanged("later draft"))
   assert !next_draft.detail_loading
 }
 
-pub fn web_tag_draft_replaces_pending_refresh_test() -> Nil {
-  with_store(assert_web_tag_refresh(_, False))
-  with_partial_store(False, True, assert_web_tag_refresh(_, True))
+pub fn web_tag_draft_preserves_pending_refresh_test() -> Nil {
+  list.each([True, False], fn(before_reply) {
+    with_store(assert_web_tag_refresh(_, False, before_reply))
+    with_partial_store(False, True, assert_web_tag_refresh(
+      _,
+      True,
+      before_reply,
+    ))
+  })
 }
 
-fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
+fn assert_web_tag_refresh(
+  store: store.Store,
+  history_fails: Bool,
+  before_reply: Bool,
+) -> Nil {
   let #(initial, _) = web.init(store)
   let #(loading, load) = web.update(initial, web.GoToDetail(1))
   let assert Ok(completion) = run_effect(load)
@@ -796,21 +854,48 @@ fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   let #(focused, ignored) = web.update(pending, web.TagChanged("added"))
   assert run_effect(ignored) == Error(Nil)
   assert focused == pending
-  let assert Ok(completion) = run_effect(toggle)
-  let #(tagged, old_refresh) = web.update(focused, completion)
-  assert tagged.detail_loading
-  assert tagged.tag_input == ""
-  let #(unchanged, ignored) = web.update(tagged, web.SubmitToggleTag(1))
-  assert unchanged == tagged
+  let assert Ok(toggled) = run_effect(toggle)
+  let #(focused, ignored) = case before_reply {
+    True -> web.update(focused, web.TagChanged("next draft"))
+    False -> #(focused, effect.none())
+  }
   assert run_effect(ignored) == Error(Nil)
-  let #(draft, refresh) = web.update(tagged, web.TagChanged("next draft"))
+  let #(tagged, refresh) = web.update(focused, toggled)
+  assert tagged.detail_loading
+  assert tagged.tag_input
+    == case before_reply {
+      True -> "next draft"
+      False -> ""
+    }
+  case before_reply {
+    False -> {
+      let #(unchanged, ignored) = web.update(tagged, web.SubmitToggleTag(1))
+      assert unchanged == tagged
+      assert run_effect(ignored) == Error(Nil)
+    }
+    True -> Nil
+  }
+  let draft =
+    list.fold(["n", "ne", "next draft"], tagged, fn(model, text) {
+      let #(draft, ignored) = web.update(model, web.TagChanged(text))
+      assert run_effect(ignored) == Error(Nil)
+      assert draft.detail_loading
+      draft
+    })
   let #(focused, ignored) = web.update(draft, web.TagChanged("next draft"))
   assert focused == draft
   assert run_effect(ignored) == Error(Nil)
-  let assert Ok(old_result) = run_effect(old_refresh)
-  let #(unchanged, ignored) = web.update(draft, old_result)
-  assert unchanged == draft
-  assert run_effect(ignored) == Error(Nil)
+  let assert Ok(refreshed_result) = run_effect(refresh)
+  let #(away, _) = web.update(draft, web.GoToList)
+  let #(other_note, _) = web.update(draft, web.GoToDetail(2))
+  let #(revisited, _) = web.update(away, web.GoToDetail(1))
+  list.each([away, other_note, revisited], fn(current) {
+    list.each([toggled, refreshed_result], fn(completion) {
+      let #(unchanged, ignored) = web.update(current, completion)
+      assert unchanged == current
+      assert run_effect(ignored) == Error(Nil)
+    })
+  })
   let #(new_submission, _) = web.update(draft, web.SubmitToggleTag(1))
   let #(failed, recover) =
     web.update(
@@ -823,8 +908,7 @@ fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   assert recovered.tag_input == "next draft"
   let assert Ok(recovered_tags) = recovered.detail_tags
   assert list.contains(recovered_tags, "added")
-  let assert Ok(completion) = run_effect(refresh)
-  let #(refreshed, ignored) = web.update(draft, completion)
+  let #(refreshed, ignored) = web.update(draft, refreshed_result)
   assert run_effect(ignored) == Error(Nil)
   assert !refreshed.detail_loading
   assert refreshed.tag_input == "next draft"
@@ -845,7 +929,7 @@ fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
       assert refreshed.detail_history == Ok([])
     }
   }
-  let #(unchanged, ignored) = web.update(refreshed, old_result)
+  let #(unchanged, ignored) = web.update(refreshed, refreshed_result)
   assert unchanged == refreshed
   assert run_effect(ignored) == Error(Nil)
   let #(next_draft, ignored) =
