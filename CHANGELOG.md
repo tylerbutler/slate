@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.5 - 2026-12-05
+
+### Fixed
+
+#### Folds release table fixation after an abort.
+
+Decode errors in `fold` and callback exceptions in `fold` or `fold_results` no longer leave the table fixed or add a persistent link to its process. Cleanup preserves caller-owned fixation, nested folds, and the original callback exception.
+
+#### Read-only tables remain usable after rejected bulk deletion.
+
+After `delete_all` returns `AccessDenied`, you can read the original data and close the same handle for set, bag, and duplicate bag tables.
+
 ## 2.2.4 - 2026-11-30
 
 ### Security
