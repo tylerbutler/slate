@@ -98,7 +98,7 @@ and dependency graphs against both lockfiles. Include both documents under
 `priv/sbom` in Hex packages. `just sbom-package-check <archive>` compares package
 bytes with the qualified files. Restore canonical bytes before export; compare
 any existing Hex package before proceeding and published bytes before tagging.
-Release qualification creates detached signed GitHub attestations for the
+Release verification creates detached signed GitHub attestations for the
 documents and records the original `slate-sbom`
 artifact ID and ZIP digest in `trellis/sbom-qualification`. Recovery must retain
 that identity and exact approved revision. Missing/expired evidence or differing

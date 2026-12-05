@@ -353,7 +353,7 @@ jobs:
               "revision": "${{ inputs.revision || github.sha }}"
             }
 
-      - name: Checkout release qualification policy
+      - name: Checkout release verification policy
         if: inputs.revision != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:

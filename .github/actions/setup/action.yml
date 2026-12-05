@@ -3,7 +3,7 @@ description: "Common setup steps for Gleam CI jobs"
 
 inputs:
   cache:
-    description: "Use the Gleam dependency cache outside release qualification"
+    description: "Use the Gleam dependency cache for normal CI builds"
     default: "true"
 
 runs:

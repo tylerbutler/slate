@@ -445,7 +445,7 @@ inventories alongside the native libraries:
 - `priv/sbom/slate-native.cdx.json`: The native library's locked Rust dependencies.
 
 GitHub Releases provide the same documents as `slate-gleam.cdx.json` and
-`slate-native.cdx.json`. Release qualification creates detached signed GitHub
+`slate-native.cdx.json`. Release verification creates detached signed GitHub
 attestations for these files; the JSON contains no embedded signatures.
 Verify an extracted or downloaded document with:
 
