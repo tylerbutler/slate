@@ -19,7 +19,7 @@ def command(*args):
         result = subprocess.run(args, cwd=SOURCE, text=True, encoding="utf-8",
                                 capture_output=True)
     except FileNotFoundError as error:
-        raise SystemExit(f"Missing tool {args[0]}: run just native-license-tools.") from error
+        raise SystemExit(f"Missing tool {args[0]}: run mise install.") from error
     diagnostics = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
     sys.stderr.write(diagnostics)
     result.check_returncode()
