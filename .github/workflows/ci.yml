@@ -40,6 +40,7 @@ jobs:
         with:
           ref: ${{ inputs.revision || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Decide native qualification
         id: changes
         if: github.event_name == 'pull_request' && github.event.action != 'closed' && inputs.revision == ''
@@ -77,6 +78,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
 
       - name: Setup environment
         uses: ./.github/actions/setup
@@ -125,6 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
       - name: Setup pinned Rust
@@ -136,10 +139,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            build/native
-          key: native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('priv/slate_lock/source/Cargo.lock', 'priv/slate_lock/source/rust-toolchain.toml') }}-${{ hashFiles('priv/slate_lock/source/**/*.rs', 'priv/slate_lock/source/Cargo.toml', 'priv/slate_lock/source/build.escript', 'priv/slate_lock/source/.cargo/**', '.cargo/**', 'src/slate_lock_nif.erl', 'justfile', '.mise.toml', '.github/workflows/ci.yml') }}
+          key: native-deps-${{ runner.os }}-${{ runner.arch }}-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('priv/slate_lock/source/Cargo.lock', 'priv/slate_lock/source/rust-toolchain.toml') }}
           restore-keys: |
-            native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('priv/slate_lock/source/Cargo.lock', 'priv/slate_lock/source/rust-toolchain.toml') }}-
+            native-deps-${{ runner.os }}-${{ runner.arch }}-${{ matrix.os }}-${{ matrix.target }}-
       - name: Check and build native component
         run: just native-check && just native-build
       - name: Reject Linux file-mount aliases
@@ -200,6 +202,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
       - name: Collect same-revision native artifacts
@@ -265,6 +268,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
       - name: Download complete Hex archive
@@ -372,6 +376,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
 
       - name: Setup environment
         uses: ./.github/actions/setup

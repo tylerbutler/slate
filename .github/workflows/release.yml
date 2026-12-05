@@ -106,6 +106,7 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.publish_sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Verify release checkout
         env:
           RELEASE_SHA: ${{ needs.resolve.outputs.publish_sha }}

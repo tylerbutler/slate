@@ -60,7 +60,7 @@ function qualificationMarker(statuses, context) {
   return canonical;
 }
 
-async function validateArtifact(github, context, marker) {
+async function validateArtifact(github, context, marker, sha) {
   const artifact = (await github.rest.actions.getArtifact({
     ...context.repo, artifact_id: Number(marker.id),
   })).data;
@@ -76,6 +76,9 @@ async function validateArtifact(github, context, marker) {
       || run.repository?.full_name !== `${context.repo.owner}/${context.repo.repo}`
       || !["push", "pull_request", "workflow_dispatch"].includes(run.event)) {
     throw new Error("Canonical SBOM artifact came from an unexpected repository or workflow.");
+  }
+  if (run.head_sha !== sha) {
+    throw new Error("Canonical SBOM marker run does not match the approved release revision.");
   }
 }
 
@@ -123,7 +126,7 @@ async function beginPublication({ github, context, number, expectedSha }) {
   const { complete, canonical } = await releaseState(github, context, sha);
   if (complete) return {};
   const version = await releaseVersion(github, context.repo, sha);
-  if (canonical) await validateArtifact(github, context, canonical);
+  if (canonical) await validateArtifact(github, context, canonical, sha);
   else if (await releaseTag(github, context.repo, version)) {
     throw new Error("Already-tagged recovery is missing original SBOM qualification evidence.");
   }
@@ -142,7 +145,7 @@ async function recordQualification({ github, context, sha, id, digest, fetch = g
   const { complete, canonical } = await releaseState(github, context, sha);
   if (complete) throw new Error("Release already completed during qualification.");
   if (canonical) {
-    await validateArtifact(github, context, canonical);
+    await validateArtifact(github, context, canonical, sha);
     return { id: canonical.id, digest: canonical.digest };
   }
   if (!/^[1-9]\d*$/.test(id || "") || !Number.isSafeInteger(Number(id))
@@ -159,7 +162,7 @@ async function recordQualification({ github, context, sha, id, digest, fetch = g
   }
   if (hex.status !== 404) throw new Error(`Hex qualification check failed: HTTP ${hex.status}.`);
   const marker = { run: String(context.runId), id, digest };
-  await validateArtifact(github, context, marker);
+  await validateArtifact(github, context, marker, sha);
   await github.rest.repos.createCommitStatus({
     ...context.repo, sha, context: QUALIFICATION, state: "success",
     description: `SBOM sha256:${digest}`,
@@ -178,7 +181,7 @@ async function verifyRelease({ github, context, sha, number, id, digest }) {
   if (complete || !canonical || canonical.id !== id || canonical.digest !== digest) {
     throw new Error("Release completion or original SBOM qualification changed; do not publish.");
   }
-  await validateArtifact(github, context, canonical);
+  await validateArtifact(github, context, canonical, sha);
 }
 
 module.exports = { latestRelease, releaseState, beginPublication, verifyRelease, recordQualification };

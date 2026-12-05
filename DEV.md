@@ -25,6 +25,17 @@ The shared `.github/actions/setup-mise` action installs and caches these tools.
 CI and publish jobs install all configured tools; PR and release jobs install
 only Node.js or Trellis as needed.
 
+The GitHub tools specify exact release assets and SHA-256 checksums for all
+five CI platforms in `.mise.toml`. Review asset names and digests from the
+upstream release when updating a version. Mise verifies these checksums
+before extracting the tools. The licence_audit Linux pins also cover musl.
+CI caches dependency downloads, not `build/packages` or `build/native`.
+New cache prefixes prevent restoration of older caches with build output.
+
+PR title validation uses the root `package-lock.json` with
+`npm ci --ignore-scripts`. Update both exact commitlint versions in
+`package.json`, then regenerate the lockfile with lifecycle scripts disabled.
+
 Rebar3 builds the Erlang HTTP dependencies in `examples/dotes`. The mise
 configuration includes it so a clean example build does not depend on a
 previously compiled dependency cache.

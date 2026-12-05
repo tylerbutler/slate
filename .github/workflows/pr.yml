@@ -12,9 +12,13 @@ jobs:
   title:
     name: PR Title
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     if: github.event.pull_request.draft != true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-mise
@@ -22,12 +26,12 @@ jobs:
           tools: node
 
       - name: Install commitlint
-        run: npm install --save-dev @commitlint/cli @commitlint/config-conventional
+        run: npm ci --ignore-scripts
 
       - name: Validate PR title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: echo "$PR_TITLE" | npx commitlint
+        run: printf '%s\n' "$PR_TITLE" | ./node_modules/.bin/commitlint
 
   # Changelog entry check
   changelog:
