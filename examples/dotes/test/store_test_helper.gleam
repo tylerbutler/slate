@@ -19,6 +19,7 @@ pub type Fault {
   TuiStartupExit
   WebRuntimeExit
   TuiRuntimeExit
+  CliCommands
 }
 
 pub fn directory() -> String {
@@ -98,3 +99,6 @@ pub fn capture_output(run: fn() -> Nil) -> String
 
 @external(erlang, "entrypoint_test_ffi", "exercise")
 pub fn exercise_entrypoint(fault: Fault, directory: String) -> Nil
+
+@external(erlang, "entrypoint_test_ffi", "command")
+pub fn cli_command(arguments: List(String)) -> String

@@ -244,6 +244,10 @@ pub fn terminal_runtime_exit_is_handled_and_store_closed_test() {
   helper.run_case(helper.TuiRuntimeExit, helper.directory())
 }
 
+pub fn cli_create_numeric_title_and_legacy_save_dispatch_test() {
+  helper.run_case(helper.CliCommands, helper.directory())
+}
+
 pub fn lifecycle_parent_exit_closes_application_and_store_test() {
   let path = helper.directory()
   let ready = process.new_subject()

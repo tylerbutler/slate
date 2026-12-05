@@ -7,6 +7,7 @@ import gleam/string
 
 pub fn main() -> Nil {
   case argv.load().arguments {
+    ["create", title, body] -> command_create(title, body)
     ["save", first, second] -> command_save(first, second)
     ["show"] -> command_list()
     ["show", id_string] -> command_show(id_string)
@@ -41,6 +42,15 @@ fn with_id(id_string: String, callback: fn(Int) -> Nil) -> Nil {
   }
 }
 
+fn command_create(title: String, body: String) -> Nil {
+  with_store(fn(store) {
+    case store.create_note(store, title: title, body: body) {
+      Ok(id) -> io.println("✓ Created note #" <> int.to_string(id))
+      Error(error) -> io.println("Error: " <> store.error_message(error))
+    }
+  })
+}
+
 fn command_save(first: String, second: String) -> Nil {
   case int.parse(first) {
     Ok(id) ->
@@ -50,13 +60,7 @@ fn command_save(first: String, second: String) -> Nil {
           Error(error) -> io.println("Error: " <> store.error_message(error))
         }
       })
-    Error(_) ->
-      with_store(fn(store) {
-        case store.create_note(store, title: first, body: second) {
-          Ok(id) -> io.println("✓ Created note #" <> int.to_string(id))
-          Error(error) -> io.println("Error: " <> store.error_message(error))
-        }
-      })
+    Error(_) -> command_create(first, second)
   }
 }
 
@@ -65,7 +69,7 @@ fn command_list() -> Nil {
     case store.list_notes(store) {
       Ok([]) ->
         io.println(
-          "No notes yet. Create one with: dotes save \"Title\" \"Body\"",
+          "No notes yet. Create one with: dotes create \"Title\" \"Body\"",
         )
       Ok(notes) -> {
         io.println("Notes:")
@@ -167,12 +171,22 @@ fn print_usage() -> Nil {
   io.println("dotes — a simple note-taking CLI powered by slate")
   io.println("")
   io.println("Usage:")
-  io.println("  dotes save \"Title\" \"Body\"    Create a new note")
+  io.println(
+    "  dotes create \"Title\" \"Body\"  Create a new note (title is text)",
+  )
   io.println("  dotes save <id> \"New body\"   Edit an existing note")
+  io.println(
+    "  dotes save \"Title\" \"Body\"    Legacy create (non-integer title)",
+  )
   io.println("  dotes show                    List all notes")
   io.println(
     "  dotes show <id>               Show a note with tags and history",
   )
   io.println("  dotes tag <id> \"tag\"          Toggle a tag on a note")
   io.println("  dotes delete <id>             Delete a note and its data")
+  io.println("")
+  io.println(
+    "Legacy save treats an integer first argument as an ID, even when quoted.",
+  )
+  io.println("Use create for all new notes, including numeric titles.")
 }

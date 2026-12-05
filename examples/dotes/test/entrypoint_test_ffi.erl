@@ -1,8 +1,15 @@
 -module(entrypoint_test_ffi).
--export([exercise/2, run/2, port/2, start_web/1, start_tui/1, columns/0, rows/0]).
+-export([exercise/2, run/2, port/2, start_web/1, start_tui/1, columns/0, rows/0,
+         command/1, load/0, open/0]).
 
-%% Disposable-VM tests of the real public main functions. Only directory/port
-%% selection and terminal IO are redirected; no UI logic or Store is forged.
+%% Disposable-VM tests of the real public main functions. Only command input,
+%% directory/port selection and terminal IO change; no logic or Store is forged.
+exercise(cli_commands, Directory) ->
+    ok = application:set_env(dotes_entrypoint_test, directory, Directory),
+    %% Rewrite only the two CLI input boundaries, not Store or dispatch logic.
+    patch(dotes),
+    nil = store_fault_cases:cli_commands(Directory),
+    nil;
 exercise(Mode, Directory) ->
     ok = application:set_env(dotes_entrypoint_test, directory, Directory),
     ok = application:set_env(dotes_entrypoint_test, mode, Mode),
@@ -35,6 +42,8 @@ rewrite({remote, L, {atom, ML, Module}, {atom, FL, Function}} = Original) ->
         {shore, start} -> start_tui;
         {io, columns} -> columns;
         {io, rows} -> rows;
+        {argv, load} -> load;
+        {'dotes@store', open} -> open;
         _ -> none
     end,
     case Replacement of
@@ -45,6 +54,51 @@ rewrite(Tuple) when is_tuple(Tuple) ->
     list_to_tuple([rewrite(Element) || Element <- tuple_to_list(Tuple)]);
 rewrite(List) when is_list(List) -> [rewrite(Element) || Element <- List];
 rewrite(Value) -> Value.
+
+load() ->
+    %% argv 1.0.2 Argv is {argv, Runtime, Program, Arguments}. Keep the real
+    %% runtime/program fields; only the test command arguments change.
+    {argv, Runtime, Program, _} = argv:load(),
+    {ok, Arguments} = application:get_env(dotes_entrypoint_test, arguments),
+    {argv, Runtime, Program, Arguments}.
+
+open() ->
+    {ok, Directory} = application:get_env(dotes_entrypoint_test, directory),
+    'dotes@store':open_in(Directory).
+
+command(Arguments) ->
+    Previous = application:get_env(dotes_entrypoint_test, arguments),
+    ok = application:set_env(dotes_entrypoint_test, arguments, Arguments),
+    {trap_exit, Trap} = process_info(self(), trap_exit),
+    Reference = make_ref(),
+    self() ! {unrelated_cli_message, Reference},
+    {messages, Before} = process_info(self(), messages),
+    OriginalLeader = group_leader(),
+    try
+        %% capture_output asserts the actual main result is nil, not a
+        %% success-shaped substitute. Its recorder has a bounded reply wait.
+        Output = store_test_ffi:capture_output(fun dotes:main/0),
+        {trap_exit, Trap} = process_info(self(), trap_exit),
+        {messages, Before} = process_info(self(), messages),
+        OriginalLeader = group_leader(),
+        %% No retry and no caller exit: main must release every real session
+        %% before it returns, even for help and an empty list.
+        {ok, Store} = open(),
+        {ok, nil} = 'dotes@store':close(Store),
+        {messages, Before} = process_info(self(), messages),
+        Output
+    after
+        case Previous of
+            {ok, Value} ->
+                application:set_env(dotes_entrypoint_test, arguments, Value);
+            undefined ->
+                application:unset_env(dotes_entrypoint_test, arguments)
+        end,
+        %% Remove only this fixture's message, even when an assertion fails.
+        receive {unrelated_cli_message, Reference} -> ok
+        after 0 -> error(cli_consumed_unrelated_message)
+        end
+    end.
 
 run(_DefaultDirectory, Start) ->
     {ok, Directory} = application:get_env(dotes_entrypoint_test, directory),

@@ -66,7 +66,10 @@ gleam run -- <command>
 
 ```sh
 # Create a new note
-gleam run -- save "Shopping List" "Milk, eggs, bread"
+gleam run -- create "Shopping List" "Milk, eggs, bread"
+
+# Create a numeric title without editing note #1
+gleam run -- create "1" "A note with a numeric title"
 
 # Edit an existing note (archives the old body in history)
 gleam run -- save 1 "Milk, eggs, bread, butter"
@@ -84,6 +87,15 @@ gleam run -- tag 1 "groceries"
 gleam run -- delete 1
 ```
 
+Use `create "Title" "Body"` for every new note. It always treats the title as
+text, including `"1"`.
+
+The legacy `save <id-or-title> "Body"` command parses its first argument as an
+integer. If parsing succeeds, it edits that note ID; if the ID does not exist,
+it reports an error rather than creating a note. Otherwise, it creates a note
+with that title. Shell quotes do not change this behavior: `save "1" "Body"`
+edits note #1, while `save "Shopping List" "Body"` creates a note.
+
 ## How it uses slate
 
 A note needs four kinds of data, and each kind fits a different table type.
@@ -96,8 +108,8 @@ dotes uses **four DETS tables**:
 | `tags.dets` | `Bag(Int, String)` | note ID → tag strings | Multiple distinct tags per note |
 | `history.dets` | `DuplicateBag(Int, Revision)` | note ID → revisions | Edit history that accumulates over time |
 
-Follow one note through its life to see how the tables work together. `save`
-takes a new ID from the counter and stores the body under it. A second `save`
+Follow one note through its life to see how the tables work together. `create`
+takes a new ID from the counter and stores the body under it. A later `save`
 moves the old body into the history and stores the new one. `tag` adds or
 removes one tag in the bag. `delete` removes the note's tags and history, then
 the note itself.
@@ -108,7 +120,7 @@ Each command uses only the functions that its step needs:
 
 | Command | API functions used |
 |---------|-------------------|
-| `save` (new) | `set.insert_new`, `set.update_counter` |
+| `create` (or legacy `save` with a non-integer title) | `set.insert_new`, `set.update_counter` |
 | `save` (edit) | `set.lookup`, `set.insert`, `duplicate_bag.insert` |
 | `show` (list) | `set.fold` |
 | `show` (one) | `set.lookup`, `bag.lookup`, `duplicate_bag.lookup` |
