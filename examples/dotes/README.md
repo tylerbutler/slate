@@ -62,6 +62,12 @@ From this directory:
 gleam run -- <command>
 ```
 
+Successful commands print to stdout and exit with status zero. Invalid note IDs,
+store-open failures, command failures, and store-close failures print diagnostics
+to stderr and exit with status one after cleanup. If a command and cleanup both
+fail, dotes reports both errors. A failed tags or history read also returns
+status one while keeping the readable note sections on stdout.
+
 ## CLI Commands
 
 ```sh

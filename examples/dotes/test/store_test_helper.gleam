@@ -97,8 +97,15 @@ pub fn assert_no_protocol_leaks() -> Nil
 @external(erlang, "store_test_ffi", "capture_output")
 pub fn capture_output(run: fn() -> Nil) -> String
 
+// Records the real named stderr device; only allowed in run_case's private VM.
+@external(erlang, "store_test_ffi", "capture_error")
+pub fn capture_error(run: fn() -> Nil) -> String
+
 @external(erlang, "entrypoint_test_ffi", "exercise")
 pub fn exercise_entrypoint(fault: Fault, directory: String) -> Nil
 
 @external(erlang, "entrypoint_test_ffi", "command")
 pub fn cli_command(arguments: List(String)) -> String
+
+@external(erlang, "entrypoint_test_ffi", "cli_outcomes")
+pub fn cli_outcomes(directory: String) -> Nil
