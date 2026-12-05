@@ -27,10 +27,6 @@ native-build:
 native-check:
     cd priv/slate_lock/source && cargo fmt --check && cargo clippy --locked --all-targets --target-dir ../../../build/native -- -D warnings && cargo test --locked --target-dir ../../../build/native
 
-# Install the pinned notice generator with the native crate's Rust toolchain
-native-license-tools:
-    cd priv/slate_lock/source && cargo install --locked --version 0.9.2 --features cli cargo-about
-
 # Refresh crate notices and the native notice manifest
 native-licenses:
     python priv/slate_lock/source/collect_licenses.py

@@ -151,7 +151,7 @@ jobs:
           sudo -n unshare --mount --fork --propagation private -- \
             env SLATE_PRIVATE_MOUNT_NAMESPACE=1 "$binary" --ignored
       - name: Check native license notices
-        run: just native-license-tools && just native-licenses-check
+        run: just native-licenses-check
       - name: Windows library, independent-VM, and lifecycle tests on NTFS
         if: runner.os == 'Windows'
         shell: pwsh

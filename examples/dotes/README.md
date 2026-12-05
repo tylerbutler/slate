@@ -158,7 +158,11 @@ fails. Both interfaces ignore repeat submissions of the same pending action
 until the draft changes, the user navigates, or the result arrives. A later
 intentional action or a retry after an error can still run.
 A late operation result cannot replace a newer draft, request, or
-screen, including a later visit to the same note. The web server returns
+screen, including a later visit to the same note. Both interfaces refresh
+stored tags when a toggle replies, even if you have typed the next tag.
+They clear the input only if its draft revision still matches the toggle.
+Typing while the detail refresh is pending does not start another read.
+The web server returns
 HTTP 500 if the Lustre runtime is unavailable. If a WebSocket component cannot
 start, it logs the failure and closes the connection. A failed frame send
 stops the WebSocket and shuts down its component.

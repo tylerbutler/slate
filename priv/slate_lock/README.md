@@ -30,7 +30,7 @@ with MIT selected where permitted. `licenses/rust/` contains the separate
 Rust standard-library and runtime notices. Slate's MIT license remains in the
 repository root. Copy the complete `licenses/` directory with native binaries.
 
-Run `just native-license-tools` to install the generator. After updating native
+Run `mise install` to install the generator with the other tools. After updating native
 dependencies, run `just native-licenses` and review and commit the output.
 `just native-licenses-check` runs regression tests and checks for drift without
 writing files. After a Rust toolchain change, review and refresh its runtime

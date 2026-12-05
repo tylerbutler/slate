@@ -529,7 +529,13 @@ delete_all(Name) ->
     mutate(Name, fun() -> delete_all_unlocked(Name) end).
 
 delete_all_unlocked(Name) ->
-    try dets:delete_all_objects(table_name(Name)) of
+    try
+        %% Native delete-all can poison a read-only handle before rejecting it.
+        case dets:info(table_name(Name), access) of
+            read -> {error, {access_mode, dets:info(table_name(Name), filename)}};
+            _ -> dets:delete_all_objects(table_name(Name))
+        end
+    of
         ok -> {ok, nil};
         {error, Reason} -> {error, translate_table_error(Name, Reason)}
     catch
