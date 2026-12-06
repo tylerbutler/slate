@@ -122,16 +122,14 @@ cli_main(Case, Directory) ->
     erlang:halt(0).
 
 cli_arguments(invalid_id) -> [<<"show">>, <<"not-an-id">>];
-cli_arguments(open_failure) -> [<<"show">>];
 cli_arguments(command_failure) -> [<<"show">>, <<"19">>];
 cli_arguments(command_and_close_failure) -> [<<"show">>, <<"19">>];
-cli_arguments(close_failure) -> [<<"show">>];
-cli_arguments(real_close_failure) -> [<<"show">>];
 cli_arguments(numeric_create) -> [<<"create">>, <<"1">>, <<"numeric body">>];
 cli_arguments(legacy_create) -> [<<"save">>, <<"legacy title">>, <<"legacy body">>];
 cli_arguments(legacy_edit) -> [<<"save">>, <<"1">>, <<"after">>];
 cli_arguments(help) -> [];
-cli_arguments(empty_list) -> [<<"show">>].
+cli_arguments(Case) when Case =:= open_failure; Case =:= close_failure;
+                         Case =:= real_close_failure; Case =:= empty_list -> [<<"show">>].
 
 expected_status(Case) when Case =:= numeric_create; Case =:= legacy_create;
                            Case =:= legacy_edit; Case =:= help;
@@ -247,10 +245,7 @@ assert_cli_output(Case, Stdout, Stderr) ->
             true = binary:match(Stderr, <<"Error closing store:">>) =/= nomatch,
             true = binary:match(Stderr, <<"history:">>) =/= nomatch,
             true = binary:match(Stderr, <<"tags:">>) =/= nomatch;
-        numeric_create ->
-            <<>> = Stderr,
-            <<"✓ Created note #1\n"/utf8>> = Stdout;
-        legacy_create ->
+        Create when Create =:= numeric_create; Create =:= legacy_create ->
             <<>> = Stderr,
             <<"✓ Created note #1\n"/utf8>> = Stdout;
         legacy_edit ->
