@@ -297,7 +297,7 @@ fn assert_dead(client: store.Store) -> Nil {
 
 fn parent_dies_during_cleanup(path: String) -> Nil {
   let output =
-    helper.capture_output(fn() {
+    helper.capture_error(fn() {
       let ready = process.new_subject()
       let parent =
         process.spawn_unlinked(fn() {
