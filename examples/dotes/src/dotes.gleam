@@ -1,5 +1,6 @@
 import argv
 import dotes/store.{type Revision}
+import dotes/terminal_text
 import gleam/int
 import gleam/io
 import gleam/list
@@ -25,7 +26,9 @@ pub fn main() -> Nil {
   case outcome {
     Ok(Nil) -> Nil
     Error(messages) -> {
-      list.each(messages, io.println_error)
+      list.each(messages, fn(message) {
+        io.println_error(terminal_text.escape(message))
+      })
       halt(1)
     }
   }
@@ -108,7 +111,7 @@ fn command_list() -> Result(Nil, List(String)) {
             "  #"
             <> int.to_string(id)
             <> "  "
-            <> note.title
+            <> terminal_text.escape(note.title)
             <> "  ("
             <> store.unix_seconds_to_rfc3339(note.created_at)
             <> ")",
@@ -129,8 +132,8 @@ fn command_show(id_string: String) -> Result(Nil, List(String)) {
         Ok(detail) -> {
           let note = detail.note
           io.println("Note #" <> int.to_string(id))
-          io.println("Title:   " <> note.title)
-          io.println("Body:    " <> note.body)
+          io.println("Title:   " <> terminal_text.escape(note.title))
+          io.println("Body:    " <> terminal_text.escape(note.body))
           io.println(
             "Created: " <> store.unix_seconds_to_rfc3339(note.created_at),
           )
@@ -138,7 +141,9 @@ fn command_show(id_string: String) -> Result(Nil, List(String)) {
           let tag_errors = case detail.tags {
             Ok([]) -> []
             Ok(tags) -> {
-              io.println("Tags:    " <> string.join(tags, ", "))
+              io.println(
+                "Tags:    " <> terminal_text.escape(string.join(tags, ", ")),
+              )
               []
             }
             Error(error) -> ["Tags unavailable: " <> store.error_message(error)]
@@ -157,7 +162,7 @@ fn command_show(id_string: String) -> Result(Nil, List(String)) {
                   "  ["
                   <> store.unix_seconds_to_rfc3339(revision.edited_at)
                   <> "] "
-                  <> revision.body,
+                  <> terminal_text.escape(revision.body),
                 )
               })
               []
@@ -182,13 +187,19 @@ fn command_tag(id_string: String, tag: String) -> Result(Nil, List(String)) {
       case store.toggle_tag(store, id: id, tag: tag) {
         Ok(True) -> {
           io.println(
-            "✓ Added tag '" <> tag <> "' to note #" <> int.to_string(id),
+            "✓ Added tag '"
+            <> terminal_text.escape(tag)
+            <> "' to note #"
+            <> int.to_string(id),
           )
           Ok(Nil)
         }
         Ok(False) -> {
           io.println(
-            "✓ Removed tag '" <> tag <> "' from note #" <> int.to_string(id),
+            "✓ Removed tag '"
+            <> terminal_text.escape(tag)
+            <> "' from note #"
+            <> int.to_string(id),
           )
           Ok(Nil)
         }

@@ -1,6 +1,6 @@
 -module(entrypoint_test_ffi).
 -export([exercise/2, run/2, port/2, start_web/1, start_tui/1, columns/0, rows/0,
-         command/1, load/0, open/0, cli_outcomes/1, cli_main/2,
+         command/1, load/0, open/0, cli_outcomes/1, cli_actual_output/1, cli_main/2,
          close_cli/1, halt_cli/1]).
 
 %% Disposable-VM tests of the real public main functions. Input and lifecycle
@@ -112,6 +112,10 @@ cli_main(Case, Directory) ->
             {ok, nil} = 'dotes@store':close(Store),
             SeedCloses = four_closes(),
             SeedCloses = store_test_ffi:close_attempts();
+        Output when Output =:= output_list; Output =:= output_detail;
+                    Output =:= output_tag_added; Output =:= output_tag_removed;
+                    Output =:= output_invalid_id ->
+            seed_cli_output(Output);
         _ -> ok
     end,
     patch(dotes),
@@ -128,12 +132,19 @@ cli_arguments(numeric_create) -> [<<"create">>, <<"1">>, <<"numeric body">>];
 cli_arguments(legacy_create) -> [<<"save">>, <<"legacy title">>, <<"legacy body">>];
 cli_arguments(legacy_edit) -> [<<"save">>, <<"1">>, <<"after">>];
 cli_arguments(help) -> [];
+cli_arguments(output_list) -> [<<"show">>];
+cli_arguments(output_detail) -> [<<"show">>, <<"1">>];
+cli_arguments(output_tag_added) -> [<<"tag">>, <<"1">>, output_payload(<<"added">>)];
+cli_arguments(output_tag_removed) -> [<<"tag">>, <<"1">>, output_payload(<<"tag">>)];
+cli_arguments(output_invalid_id) -> [<<"show">>, output_payload(<<"invalid">>)];
 cli_arguments(Case) when Case =:= open_failure; Case =:= close_failure;
                          Case =:= real_close_failure; Case =:= empty_list -> [<<"show">>].
 
 expected_status(Case) when Case =:= numeric_create; Case =:= legacy_create;
                            Case =:= legacy_edit; Case =:= help;
-                           Case =:= empty_list -> 0;
+                           Case =:= empty_list; Case =:= output_list;
+                           Case =:= output_detail; Case =:= output_tag_added;
+                           Case =:= output_tag_removed -> 0;
 expected_status(_) -> 1.
 
 four_closes() ->
@@ -144,6 +155,7 @@ verify_cli_cleanup(Case) ->
     %% (or after a successful Nil return). Never retry acquisition.
     ExpectedCalls = case Case of
         invalid_id -> 0;
+        output_invalid_id -> 0;
         open_failure -> 0;
         help -> 0;
         _ -> 1
@@ -151,6 +163,7 @@ verify_cli_cleanup(Case) ->
     ExpectedCalls = get(cli_closes),
     ExpectedAttempts = case Case of
         invalid_id -> [];
+        output_invalid_id -> [];
         open_failure -> [<<"counter.dets">>];
         help -> [];
         _ -> four_closes()
@@ -194,7 +207,129 @@ verify_cli_note(legacy_edit, Store) ->
     {ok, {note, <<"original">>, <<"after">>, _}} =
         'dotes@store':get_note(Store, 1),
     {ok, [{revision, <<"before">>, _}]} = 'dotes@store':get_history(Store, 1);
+verify_cli_note(Case, Store) when Case =:= output_list; Case =:= output_detail;
+                                Case =:= output_tag_added;
+                                Case =:= output_tag_removed;
+                                Case =:= output_invalid_id ->
+    %% Exact decoded values, including timestamps and raw controls, must survive
+    %% display. Tag commands may change only the intended raw tag membership.
+    {ok, {Note, History, Tags}} =
+        application:get_env(dotes_entrypoint_test, output_snapshot),
+    {ok, Note} = 'dotes@store':get_note(Store, 1),
+    {ok, History} = 'dotes@store':get_history(Store, 1),
+    ExpectedTags = case Case of
+        output_tag_added -> lists:sort([output_payload(<<"added">>) | Tags]);
+        output_tag_removed -> lists:delete(output_payload(<<"tag">>), Tags);
+        _ -> Tags
+    end,
+    {ok, ActualTags} = 'dotes@store':get_tags(Store, 1),
+    ExpectedTags = lists:sort(ActualTags);
 verify_cli_note(_, _) -> ok.
+
+%% Regression support for #156 (not a production sanitizer). These assertions
+%% deliberately observe real OS output and fail while CLI values print raw.
+%% The existing cli_vm owns the child, timeout, exit proof and fixture cleanup.
+%% String -> Nil is the only new Gleam boundary; assertion failures stay failures.
+cli_actual_output(Directory) ->
+    Cases = [output_list, output_detail, output_tag_added, output_tag_removed,
+             output_invalid_id],
+    lists:foreach(fun(Case) ->
+        Path = filename:absname(filename:join(Directory, atom_to_list(Case))),
+        cli_vm(Case, Path, fun(Status, Stdout, Stderr) ->
+            ExpectedStatus = expected_status(Case),
+            ExpectedStatus = Status,
+            {ok, Proof} = file:read_file(filename:join(Path, "cli-verified")),
+            {Case, _, _} = binary_to_term(Proof, [safe]),
+            assert_safe_cli_stream(Stdout),
+            assert_safe_cli_stream(Stderr),
+            assert_actual_cli_output(Case, Stdout, Stderr)
+        end)
+    end, Cases),
+    cleanup_cli_directory(Directory),
+    nil.
+
+seed_cli_output(_Case) ->
+    {ok, Store} = open(),
+    {ok, 1} = 'dotes@store':create_note(
+        Store, output_payload(<<"title">>), output_payload(<<"revision">>)),
+    {ok, nil} = 'dotes@store':update_note(Store, 1, output_payload(<<"body">>)),
+    {ok, true} = 'dotes@store':toggle_tag(Store, 1, output_payload(<<"tag">>)),
+    {ok, true} = 'dotes@store':toggle_tag(Store, 1, <<"kept café 世界 🙂"/utf8>>),
+    {ok, Note} = 'dotes@store':get_note(Store, 1),
+    {ok, History} = 'dotes@store':get_history(Store, 1),
+    {ok, Tags} = 'dotes@store':get_tags(Store, 1),
+    ok = application:set_env(dotes_entrypoint_test, output_snapshot,
+                             {Note, History, lists:sort(Tags)}),
+    {ok, nil} = 'dotes@store':close(Store),
+    SeedCloses = four_closes(),
+    SeedCloses = store_test_ffi:close_attempts().
+
+output_payload(Label) ->
+    %% Every forbidden C0 codepoint (including NUL/CR/ESC), DEL and every C1
+    %% codepoint. LF/tab and multibyte normal Unicode must remain unchanged.
+    Controls = unicode:characters_to_binary(
+        lists:seq(0, 8) ++ lists:seq(11, 31) ++ lists:seq(127, 159)),
+    <<Label/binary, " café 世界 🙂\n\t"/utf8, Controls/binary, " end">>.
+
+visible_output_payload(Label) ->
+    %% Independent explicit oracle: lowercase hex, not a production formatter.
+    <<Label/binary, " café 世界 🙂\n\t"/utf8,
+      "\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08"
+      "\\x0b\\x0c\\x0d\\x0e\\x0f"
+      "\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19"
+      "\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f"
+      "\\x7f\\x80\\x81\\x82\\x83\\x84\\x85\\x86\\x87\\x88\\x89"
+      "\\x8a\\x8b\\x8c\\x8d\\x8e\\x8f"
+      "\\x90\\x91\\x92\\x93\\x94\\x95\\x96\\x97\\x98\\x99"
+      "\\x9a\\x9b\\x9c\\x9d\\x9e\\x9f end">>.
+
+assert_safe_cli_stream(Stream) ->
+    nomatch = binary:match(Stream, <<27>>),
+    %% Scan Unicode codepoints, not UTF-8 continuation bytes: normal Unicode
+    %% legitimately contains bytes in the C1 range. Invalid UTF-8 also fails.
+    Codepoints = unicode:characters_to_list(Stream),
+    true = is_list(Codepoints),
+    [] = [C || C <- Codepoints,
+               (C < 32 andalso C =/= 10 andalso C =/= 9) orelse
+               (C >= 127 andalso C =< 159)].
+
+assert_actual_cli_output(output_invalid_id, Stdout, Stderr) ->
+    <<>> = Stdout,
+    Id = visible_output_payload(<<"invalid">>),
+    Expected = <<"Error: '", Id/binary, "' is not a valid note ID\n">>,
+    Expected = Stderr;
+assert_actual_cli_output(Case, Stdout, Stderr) ->
+    <<>> = Stderr,
+    case Case of
+        output_list ->
+            assert_output_contains(Stdout, <<"Notes:\n  #1  ">>),
+            Title = visible_output_payload(<<"title">>),
+            assert_output_contains(Stdout, <<Title/binary, "  (">>);
+        output_detail ->
+            assert_output_contains(Stdout, <<"Note #1\n">>),
+            Title = visible_output_payload(<<"title">>),
+            Body = visible_output_payload(<<"body">>),
+            Tag = visible_output_payload(<<"tag">>),
+            Revision = visible_output_payload(<<"revision">>),
+            assert_output_contains(Stdout, <<"Title:   ", Title/binary, "\n">>),
+            assert_output_contains(Stdout, <<"Body:    ", Body/binary, "\n">>),
+            assert_output_contains(Stdout, <<"Tags:    ">>),
+            assert_output_contains(Stdout, Tag),
+            assert_output_contains(Stdout, <<"kept café 世界 🙂"/utf8>>),
+            assert_output_contains(Stdout, <<"History (1 revisions):\n">>),
+            assert_output_contains(Stdout, <<"] ", Revision/binary, "\n">>);
+        output_tag_added ->
+            Tag = visible_output_payload(<<"added">>),
+            Expected = <<"✓ Added tag '"/utf8, Tag/binary, "' to note #1\n">>,
+            Expected = Stdout;
+        output_tag_removed ->
+            Tag = visible_output_payload(<<"tag">>),
+            Expected = <<"✓ Removed tag '"/utf8, Tag/binary, "' from note #1\n">>,
+            Expected = Stdout
+    end.
+
+assert_output_contains(Output, Expected) ->
+    true = binary:match(Output, Expected) =/= nomatch.
 
 cli_outcomes(Directory) ->
     Cases = [invalid_id, open_failure, command_failure, close_failure,

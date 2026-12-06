@@ -8,6 +8,7 @@ import gleam/result
 import gleam/string
 import shore
 import shore/internal
+import shore/key
 
 type Geometry {
   Columns
@@ -41,6 +42,7 @@ pub type Problem {
   MissingRestoration
   TerminalStopTimedOut
   GeometryStopTimedOut
+  MissingEdit
 }
 
 pub type RenderError {
@@ -73,6 +75,31 @@ pub fn try_render(
   model: tui.Model,
   before_view: fn() -> Nil,
 ) -> #(Result(String, RenderError), Cleanup) {
+  let #(rendered, cleanup, _) = render_and_edit(model, before_view, [])
+  #(rendered, cleanup)
+}
+
+/// Send real Shore focus/edit keys and return the last model after actor exit.
+pub fn try_edit(
+  model: tui.Model,
+  keys: List(key.Key),
+) -> #(Result(tui.Model, RenderError), Cleanup) {
+  let #(rendered, cleanup, updated) = render_and_edit(model, fn() { Nil }, keys)
+  let edited = {
+    use _ <- result.try(rendered)
+    updated
+    |> list.reverse
+    |> list.first
+    |> result.map_error(fn(_) { RenderError(Some(MissingEdit), []) })
+  }
+  #(edited, cleanup)
+}
+
+fn render_and_edit(
+  model: tui.Model,
+  before_view: fn() -> Nil,
+  keys: List(key.Key),
+) -> #(Result(String, RenderError), Cleanup, List(tui.Model)) {
   let previous = group_leader()
   let ready = process.new_subject()
   let geometry =
@@ -89,6 +116,7 @@ pub fn try_render(
   let frames = process.new_subject()
   let exit = process.new_subject()
   let initialising = process.new_subject()
+  let updates = process.new_subject()
   let started = case stopped_by {
     Error(Nil) -> Error(GeometryTimedOut)
     Ok(_) ->
@@ -104,7 +132,11 @@ pub fn try_render(
               before_view()
               tui.view(model)
             },
-            update: tui.update,
+            update: fn(model, message) {
+              let #(updated, commands) = tui.update(model, message)
+              process.send(updates, updated)
+              #(updated, commands)
+            },
             exit:,
             keybinds: shore.default_keybinds(),
             redraw: shore.on_update(),
@@ -129,6 +161,9 @@ pub fn try_render(
   let exit_result = case started {
     Error(_) -> Ok(Nil)
     Ok(terminal) -> {
+      list.each(keys, fn(key) {
+        process.send(terminal, internal.key_press(key))
+      })
       process.send(terminal, shore.exit())
       process.receive(exit, 1000) |> result.map_error(fn(_) { ExitTimedOut })
     }
@@ -154,6 +189,7 @@ pub fn try_render(
   let _ = drain(ready)
   let _ = drain(exit)
   let _ = drain(initialising)
+  let updated = drain(updates)
   let cleanup =
     list.flatten([
       case restored_leader {
@@ -198,6 +234,7 @@ pub fn try_render(
       leader: previous,
       discarded_frames:,
     ),
+    updated,
   )
 }
 
