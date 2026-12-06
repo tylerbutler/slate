@@ -7,6 +7,15 @@ Store two users' ages, print one age, then read it again in a new BEAM VM. Each 
 
 ## 1. Add slate to your project
 
+Use a project that targets Erlang. Check the [Gleam and Erlang/OTP requirements](/installation/#requirements) before you start. To create a scratch project for this guide, run:
+
+```sh
+gleam new slate_demo
+cd slate_demo
+```
+
+From your project directory, add slate:
+
 ```bash
 gleam add slate
 ```
@@ -19,7 +28,7 @@ Create the `data` directory in your project before you run the example. slate cr
 mkdir -p data
 ```
 
-Replace the contents of your application's main module with this code:
+In the scratch project, replace the contents of `src/slate_demo.gleam` with this code. If you named the project differently, use `src/<project_name>.gleam`.
 
 ```gleam
 import gleam/dynamic/decode
@@ -63,7 +72,7 @@ If the inserts, lookup, and close succeed, the program prints:
 Alice's age: 42
 ```
 
-The program prints an error message if a storage operation fails.
+If you see a storage error, check that you ran `gleam run` from the project directory and that the `data` directory exists there. If the error persists, see [Troubleshooting](/advanced/troubleshooting/).
 
 ## 3. Read the data in a new VM
 
