@@ -82,40 +82,40 @@ Because the age is in a file, it stays there after the node restarts. Closing th
 
 DETS is between a plain file and a full database:
 
-<table class="slate-comparison">
+<table class="slate-comparison" role="table">
 	<caption class="sr-only">Storage approaches at a glance</caption>
-	<thead>
-		<tr>
+	<thead role="rowgroup">
+		<tr role="row">
 			<th scope="col">Approach</th>
 			<th scope="col">Setup</th>
 			<th scope="col">Query capability</th>
 		</tr>
 	</thead>
-	<tbody>
-		<tr>
-			<td>JSON file</td>
-			<td data-label="Setup">File I/O and serialization</td>
-			<td data-label="Queries">None</td>
+	<tbody role="rowgroup">
+		<tr role="row">
+			<th scope="row" role="rowheader">JSON file</th>
+			<td role="cell" data-label="Setup">File I/O and serialization</td>
+			<td role="cell" data-label="Queries">None</td>
 		</tr>
-		<tr>
-			<td><strong>DETS (slate)</strong></td>
-			<td data-label="Setup"><strong>Included in OTP; add slate for Gleam</strong></td>
-			<td data-label="Queries"><strong>Key lookup, fold</strong></td>
+		<tr role="row">
+			<th scope="row" role="rowheader">DETS (slate)</th>
+			<td role="cell" data-label="Setup"><strong>Included in OTP; add slate for Gleam</strong></td>
+			<td role="cell" data-label="Queries"><strong>Key lookup, fold</strong></td>
 		</tr>
-		<tr>
-			<td>SQLite</td>
-			<td data-label="Setup">Embedded database library</td>
-			<td data-label="Queries">Full SQL</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">SQLite</th>
+			<td role="cell" data-label="Setup">Embedded database library</td>
+			<td role="cell" data-label="Queries">Full SQL</td>
 		</tr>
-		<tr>
-			<td>Postgres</td>
-			<td data-label="Setup">Database server</td>
-			<td data-label="Queries">Full SQL</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">Postgres</th>
+			<td role="cell" data-label="Setup">Database server</td>
+			<td role="cell" data-label="Queries">Full SQL</td>
 		</tr>
-		<tr>
-			<td>Mnesia</td>
-			<td data-label="Setup">Included in OTP; configure a schema</td>
-			<td data-label="Queries">Key lookup, query expressions</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">Mnesia</th>
+			<td role="cell" data-label="Setup">Included in OTP; configure a schema</td>
+			<td role="cell" data-label="Queries">Key lookup, query expressions</td>
 		</tr>
 	</tbody>
 </table>
@@ -124,7 +124,7 @@ Choose a database instead if you need full SQL queries.
 
 ## Pick a table type
 
-The example above uses a set because each user has one age. Choose a table based on how many values each key needs; all three types share a core API.
+The example uses a set because each user has one age. Choose a table based on how many values each key needs and whether duplicate pairs are allowed; all three types share a core API.
 
 <CardGrid>
 	<LinkCard

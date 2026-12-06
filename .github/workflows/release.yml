@@ -36,36 +36,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  select:
+  resolve:
     permissions:
       contents: read
       pull-requests: read
       statuses: write
       actions: read
     if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.merged == true &&
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.merged == true &&
        github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'release/next')
+       github.event.pull_request.head.ref == 'release/next') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main' && inputs.operation == 'recover')
     runs-on: ubuntu-latest
     outputs:
-      prepare: ${{ steps.select.outputs.prepare }}
-      publish_sha: ${{ steps.select.outputs.publish_sha }}
-      version: ${{ steps.select.outputs.version }}
-      canonical_sbom_id: ${{ steps.select.outputs.canonical_sbom_id }}
-      canonical_sbom_digest: ${{ steps.select.outputs.canonical_sbom_digest }}
+      publish_sha: ${{ steps.release.outputs.publish_sha }}
+      version: ${{ steps.release.outputs.version }}
+      pr_number: ${{ steps.release.outputs.pr_number }}
+      canonical_sbom_id: ${{ steps.release.outputs.canonical_sbom_id }}
+      canonical_sbom_digest: ${{ steps.release.outputs.canonical_sbom_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Select trusted release
-        id: select
+      - name: Resolve approved publication
+        id: release
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
         with:
           script: |
-            const {selectRelease} = require('./.github/scripts/release.cjs');
-            const outputs = await selectRelease({github, context});
+            const inputs = context.payload.inputs || {};
+            if (inputs.pre || inputs.version || inputs.replace === 'true') {
+              throw new Error('Recovery cannot change release intent.');
+            }
+            const {beginPublication} = require('./.github/scripts/release.cjs');
+            const outputs = await beginPublication({
+              github, context,
+              number: context.payload.pull_request?.number || inputs.pr_number,
+              expectedSha: context.payload.pull_request?.merge_commit_sha,
+            });
             for (const [name, value] of Object.entries(outputs)) core.setOutput(name, value);
 
   qualify:
@@ -74,40 +84,38 @@ jobs:
       id-token: write
       attestations: write
       actions: read
-      pull-requests: read
       statuses: write
-    needs: select
-    if: needs.select.outputs.publish_sha != ''
+    needs: resolve
+    if: needs.resolve.outputs.publish_sha != ''
     uses: ./.github/workflows/ci.yml
     with:
-      revision: ${{ needs.select.outputs.publish_sha }}
-      canonical_sbom_id: ${{ needs.select.outputs.canonical_sbom_id }}
-      canonical_sbom_digest: ${{ needs.select.outputs.canonical_sbom_digest }}
+      revision: ${{ needs.resolve.outputs.publish_sha }}
+      canonical_sbom_id: ${{ needs.resolve.outputs.canonical_sbom_id }}
+      canonical_sbom_digest: ${{ needs.resolve.outputs.canonical_sbom_digest }}
 
   publish:
     permissions:
       contents: write
       pull-requests: read
-      statuses: write
       actions: read
       attestations: read
-    needs: [select, qualify]
-    if: needs.select.outputs.publish_sha != ''
+    needs: [resolve, qualify]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
-          ref: ${{ needs.select.outputs.publish_sha }}
+          ref: ${{ needs.resolve.outputs.publish_sha }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Verify release checkout
         env:
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.publish_sha }}
         run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
       - name: Download and verify original qualified SBOMs
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.publish_sha }}
           SBOM_ID: ${{ needs.qualify.outputs.sbom_id }}
           SBOM_DIGEST: ${{ needs.qualify.outputs.sbom_digest }}
         run: |
@@ -115,37 +123,30 @@ jobs:
           gh api "repos/$GH_REPO/actions/artifacts/$SBOM_ID/zip" > build/sbom-original.zip
           printf '%s  %s\n' "$SBOM_DIGEST" build/sbom-original.zip | sha256sum --check
           unzip -oq build/sbom-original.zip slate-gleam.cdx.json slate-native.cdx.json -d priv/sbom
-          for file in priv/sbom/slate-gleam.cdx.json priv/sbom/slate-native.cdx.json; do
-            verified=$(gh attestation verify "$file" --repo "$GH_REPO" \
-              --signer-workflow "$GH_REPO/.github/workflows/ci.yml" \
-              --predicate-type https://github.com/tylerbutler/slate/attestations/source-checkout/v1 \
-              --format json --jq "any(.[]; .verificationResult.statement.predicate.repository == \"$GH_REPO\" and .verificationResult.statement.predicate.revision == \"$RELEASE_SHA\")")
-            if [[ "$verified" != true ]]; then
-              echo "::error::Original SBOM attestation does not match the approved checkout."
-              exit 1
-            fi
-          done
+          bash .github/scripts/verify-checkout.sh "$RELEASE_SHA" priv/sbom/*.cdx.json
       - name: Setup environment
         uses: ./.github/actions/setup
-      - name: Collect same-revision native artifacts
+        with:
+          cache: "false"
+      - name: Download qualified Hex archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
         with:
-          pattern: slate-native-*
-          path: build/release-native
-      - name: Assemble complete native package
+          name: slate-hex-package
+          path: build/release-package
+      - name: Verify qualified archive and restore native package inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.publish_sha }}
         run: |
-          for target in x86_64-linux-gnu aarch64-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows; do
-            mkdir -p "priv/slate_lock/$target"
-            cp "build/release-native/slate-native-$target/"slate_lock.* "priv/slate_lock/$target/"
-          done
-          just native-release-check
-          just native-package-check
-          set -- build/slate-*.tar
+          set -- build/release-package/slate-*.tar
           test "$#" -eq 1
+          bash .github/scripts/verify-checkout.sh "$RELEASE_SHA" "$1"
           just sbom-package-check "$1"
+          tar -xOf "$1" contents.tar.gz | tar -xz priv/slate_lock
       - name: Compare any already-published Hex SBOMs before proceeding
         env:
-          RELEASE_VERSION: ${{ needs.select.outputs.version }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           status=$(curl --silent --show-error --location \
             --output build/slate-published.tar --write-out '%{http_code}' \
@@ -158,148 +159,121 @@ jobs:
       - name: Recheck trusted release before Hex
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
         env:
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.publish_sha }}
+          RELEASE_PR: ${{ needs.resolve.outputs.pr_number }}
+          SBOM_ID: ${{ needs.qualify.outputs.sbom_id }}
+          SBOM_DIGEST: ${{ needs.qualify.outputs.sbom_digest }}
         with:
           script: |
             const {verifyRelease} = require('./.github/scripts/release.cjs');
-            await verifyRelease({github, context, sha: process.env.RELEASE_SHA});
+            await verifyRelease({
+              github, context, sha: process.env.RELEASE_SHA, number: process.env.RELEASE_PR,
+              id: process.env.SBOM_ID, digest: process.env.SBOM_DIGEST,
+            });
       - name: Publish Slate to Hex
         run: trellis publish slate
         env:
           HEXPM_API_KEY: ${{ secrets.HEXPM_API_KEY }}
       - name: Verify published Hex SBOM bytes
         env:
-          RELEASE_VERSION: ${{ needs.select.outputs.version }}
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
             --output build/slate-published.tar \
             "https://repo.hex.pm/tarballs/slate-$RELEASE_VERSION.tar"
           just sbom-package-check build/slate-published.tar
-      - name: Recheck trusted release before tagging
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
+      - name: Verify exact-version HexDocs before finalization
         env:
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
-        with:
-          script: |
-            const {verifyRelease} = require('./.github/scripts/release.cjs');
-            await verifyRelease({github, context, sha: process.env.RELEASE_SHA});
-      - name: Push tag and create GitHub Release
-        run: trellis tag create --push --github-release
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Verify exact remote tag before attachments
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
-        env:
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
-        with:
-          script: |
-            const {verifyRelease} = require('./.github/scripts/release.cjs');
-            await verifyRelease({github, context, sha: process.env.RELEASE_SHA, requireTag: true});
-      - name: Reconcile immutable SBOM attachments
+          RELEASE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: node .github/scripts/verify-hexdocs.cjs
+      - name: Create exact tag and finalize GitHub Release with required SBOMs
+        run: >-
+          trellis tag create --github-release --package slate
+          --asset priv/sbom/slate-gleam.cdx.json
+          --asset priv/sbom/slate-native.cdx.json
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: v${{ needs.select.outputs.version }}
-        run: |
-          release_ok=$(gh release view "$RELEASE_TAG" --json isDraft,tagName \
-            --jq ".isDraft == false and .tagName == \"$RELEASE_TAG\"")
-          if [[ "$release_ok" != true ]]; then
-            echo "::error::Expected a published GitHub Release for the exact tag."
-            exit 1
-          fi
-          mkdir -p build/sbom-existing build/sbom-published
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > build/sbom-assets.txt
-          missing=()
-          for name in slate-gleam.cdx.json slate-native.cdx.json; do
-            if grep -Fxq "$name" build/sbom-assets.txt; then
-              gh release download "$RELEASE_TAG" --pattern "$name" --dir build/sbom-existing
-              if ! cmp "priv/sbom/$name" "build/sbom-existing/$name"; then
-                echo "::error::Published SBOM differs from original qualification: $name"
-                exit 1
-              fi
-            else
-              missing+=("priv/sbom/$name")
-            fi
-          done
-          if [[ "${#missing[@]}" -gt 0 ]]; then
-            gh release upload "$RELEASE_TAG" "${missing[@]}"
-          fi
-          for name in slate-gleam.cdx.json slate-native.cdx.json; do
-            gh release download "$RELEASE_TAG" --pattern "$name" --dir build/sbom-published
-            if ! cmp "priv/sbom/$name" "build/sbom-published/$name"; then
-              echo "::error::SBOM attachment verification failed: $name"
-              exit 1
-            fi
-          done
 
   complete:
     permissions:
       contents: read
       statuses: write
-    needs: [select, qualify, publish]
-    if: always() && needs.select.outputs.publish_sha != ''
+    needs: [resolve, qualify, publish]
+    if: always() && needs.resolve.outputs.publish_sha != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
       - name: Record release outcome
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
         env:
-          RELEASE_SHA: ${{ needs.select.outputs.publish_sha }}
-          QUALIFICATION: ${{ needs.qualify.result }}
-          PUBLICATION: ${{ needs.publish.result }}
-        with:
-          script: |
-            const {recordOutcome} = require('./.github/scripts/release.cjs');
-            await recordOutcome({
-              github, context, sha: process.env.RELEASE_SHA,
-              qualification: process.env.QUALIFICATION, publication: process.env.PUBLICATION,
-            });
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ needs.resolve.outputs.publish_sha }}
+          STATE: ${{ needs.qualify.result == 'success' && needs.publish.result == 'success' && 'success' || 'failure' }}
+        run: >-
+          gh api --method POST "repos/$GH_REPO/statuses/$RELEASE_SHA"
+          -f context=trellis/release -f state="$STATE"
+          -f description="Release $STATE; recover failures at the original PR"
 
   prepare:
     permissions:
       contents: write
       pull-requests: write
-    needs: select
-    if: needs.select.outputs.prepare == 'true'
+      statuses: read
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.operation == 'prepare'))
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check previous release
+        id: previous
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
+        with:
+          script: |
+            const {latestRelease, releaseState} = require('./.github/scripts/release.cjs');
+            const previous = await latestRelease(github, context.repo);
+            if (context.eventName === 'push' && previous?.merge_commit_sha === context.sha) return;
+            if (previous && !(await releaseState(github, context, previous.merge_commit_sha)).complete) {
+              throw new Error(`Release PR #${previous.number} is incomplete; recover it before preparing another.`);
+            }
+            core.setOutput('ready', 'true');
+
       - name: Generate app token
         id: app-token
+        if: steps.previous.outputs.ready == 'true'
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # ratchet:actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          ref: main
-          fetch-depth: 0
-
       - name: Setup Trellis
+        if: steps.previous.outputs.ready == 'true'
         uses: ./.github/actions/setup-mise
         with:
           tools: github:tylerbutler/trellis
 
       - name: Create or update release PR
+        if: steps.previous.outputs.ready == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PRE: ${{ inputs.pre || '' }}
           VERSION: ${{ inputs.version || '' }}
           REPLACE: ${{ inputs.replace || false }}
+          RECOVERY_PR: ${{ inputs.pr_number || '' }}
         run: |
+          [[ -z "$RECOVERY_PR" ]] || { echo "::error::A PR number is only used for recovery."; exit 1; }
           args=(release pr --base main --branch release/next)
           if [[ -n "$PRE" ]]; then args+=(--pre "$PRE"); fi
           if [[ -n "$VERSION" ]]; then args+=(--set "slate=$VERSION"); fi
           if [[ "$REPLACE" == "true" ]]; then
-            if [[ -z "$PRE" && -z "$VERSION" ]]; then
-              echo "::error::Replacing release intent requires an explicit pre or version."
-              exit 1
-            fi
+            [[ -n "$PRE" || -n "$VERSION" ]] || { echo "::error::Replacing intent requires pre or version."; exit 1; }
             args+=(--no-resume --no-auto-pre --no-skip-unchanged)
           fi
+          gh auth setup-git
           trellis "${args[@]}"
