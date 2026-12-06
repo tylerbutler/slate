@@ -21,7 +21,8 @@ Once you add slate, [continue to Quick start](/quick-start/) to write and read y
 
 ## Dependencies
 
-Gleam also installs these packages:
+slate needs no database service, and only two Gleam packages. Gleam installs
+them for you:
 
 | Package | Purpose |
 |---------|---------|

@@ -1,6 +1,29 @@
-lockfile_version: '1'
-apm_version: 0.35.1
+lockfile_version: '4'
+apm_version: 0.39.1
+manifest_targets:
+- claude
+- copilot
 dependencies:
+- repo_url: tylerbutler/agent-marketplace
+  name: fp
+  host: github.com
+  resolved_commit: 25d0d879688499164e100d6b90dd48455d0fbeba
+  version: 0.1.0
+  virtual_path: plugins/fp
+  is_virtual: true
+  package_type: marketplace_plugin
+  content_hash: sha256:35860f5ccf62e953e557e0186cb74906cc70d3b1ebc4f17f37d0aec43f8a1438
+  is_dev: true
+  native_plugin:
+    name: fp
+    root: .agents/plugins/fp
+    fingerprint: sha256:bb6dc49251f5e9398158b299b55e577eb248d91b4c744827fcf50ef9f79da0bc
+    marketplace:
+      name: apm-p-096c4da5
+      path: ./.agents/plugins
+  native_declared:
+  - claude
+  - copilot
 - repo_url: tylerbutler/agent-marketplace
   name: gleam
   host: github.com
@@ -9,56 +32,18 @@ dependencies:
   virtual_path: plugins/gleam
   is_virtual: true
   package_type: marketplace_plugin
-  deployed_files:
-  - .agents/skills/changelog-authoring
-  - .agents/skills/changelog-authoring/LICENSE
-  - .agents/skills/changelog-authoring/SKILL.md
-  - .agents/skills/changelog-authoring/evals/evals.json
-  - .agents/skills/gleam-reference-docs
-  - .agents/skills/gleam-reference-docs/SKILL.md
-  - .agents/skills/gleam-reference-docs/assets/generate-reference.mjs
-  - .agents/skills/gleam-reference-docs/evals/evals.json
-  - .agents/skills/gleam-review
-  - .agents/skills/gleam-review/SKILL.md
-  - .agents/skills/gleam-review/references/conventions.md
-  - .claude/agents/beam-vm-reviewer.md
-  - .claude/agents/erlang-specialist.md
-  - .claude/skills/changelog-authoring
-  - .claude/skills/changelog-authoring/LICENSE
-  - .claude/skills/changelog-authoring/SKILL.md
-  - .claude/skills/changelog-authoring/evals/evals.json
-  - .claude/skills/gleam-reference-docs
-  - .claude/skills/gleam-reference-docs/SKILL.md
-  - .claude/skills/gleam-reference-docs/assets/generate-reference.mjs
-  - .claude/skills/gleam-reference-docs/evals/evals.json
-  - .claude/skills/gleam-review
-  - .claude/skills/gleam-review/SKILL.md
-  - .claude/skills/gleam-review/references/conventions.md
-  - .github/agents/beam-vm-reviewer.agent.md
-  - .github/agents/erlang-specialist.agent.md
-  deployed_file_hashes:
-    .agents/skills/changelog-authoring/LICENSE: sha256:82116f65007210345ac9421253256e894f477f1791a6b40c54046798736dcc3c
-    .agents/skills/changelog-authoring/SKILL.md: sha256:9fa3edccf65b9d4b97f310aad5e0a5bc996bb42ac819012b44538263e505af62
-    .agents/skills/changelog-authoring/evals/evals.json: sha256:493c7fa94038b2161d16841b4f9cb43437571695ca2933ffd79ee074160aa251
-    .agents/skills/gleam-reference-docs/SKILL.md: sha256:7d3dd41722242d3cd627aae529ffd919391c8ff8a6be950c9ef61cd0b193c531
-    .agents/skills/gleam-reference-docs/assets/generate-reference.mjs: sha256:a2581e009f9fe189a02681ad29d410a9e55a7c0a399de498bf5710ef539e6f43
-    .agents/skills/gleam-reference-docs/evals/evals.json: sha256:9da907b7e7c07b3529d20d3ee2cf80b6d7f4bc8794ad151b550896268f1f29db
-    .agents/skills/gleam-review/SKILL.md: sha256:1d510df9a726b675f5a7de84508eb668828e5f14b36ca96139867b29db502d17
-    .agents/skills/gleam-review/references/conventions.md: sha256:cd0b6dee401eff48c7afcb83db73ee5971e2563989f266dfd58bd93b997fe6ed
-    .claude/agents/beam-vm-reviewer.md: sha256:ac71fee93fa8a8caa2cca9248fbd06a3666726c59de93b53feb346df8ce2512c
-    .claude/agents/erlang-specialist.md: sha256:4bb6bf9b41f0f62cd0d779e0020b276c05ec68ebb4b913135774d0a12acdf851
-    .claude/skills/changelog-authoring/LICENSE: sha256:82116f65007210345ac9421253256e894f477f1791a6b40c54046798736dcc3c
-    .claude/skills/changelog-authoring/SKILL.md: sha256:9fa3edccf65b9d4b97f310aad5e0a5bc996bb42ac819012b44538263e505af62
-    .claude/skills/changelog-authoring/evals/evals.json: sha256:493c7fa94038b2161d16841b4f9cb43437571695ca2933ffd79ee074160aa251
-    .claude/skills/gleam-reference-docs/SKILL.md: sha256:7d3dd41722242d3cd627aae529ffd919391c8ff8a6be950c9ef61cd0b193c531
-    .claude/skills/gleam-reference-docs/assets/generate-reference.mjs: sha256:a2581e009f9fe189a02681ad29d410a9e55a7c0a399de498bf5710ef539e6f43
-    .claude/skills/gleam-reference-docs/evals/evals.json: sha256:9da907b7e7c07b3529d20d3ee2cf80b6d7f4bc8794ad151b550896268f1f29db
-    .claude/skills/gleam-review/SKILL.md: sha256:1d510df9a726b675f5a7de84508eb668828e5f14b36ca96139867b29db502d17
-    .claude/skills/gleam-review/references/conventions.md: sha256:cd0b6dee401eff48c7afcb83db73ee5971e2563989f266dfd58bd93b997fe6ed
-    .github/agents/beam-vm-reviewer.agent.md: sha256:ac71fee93fa8a8caa2cca9248fbd06a3666726c59de93b53feb346df8ce2512c
-    .github/agents/erlang-specialist.agent.md: sha256:4bb6bf9b41f0f62cd0d779e0020b276c05ec68ebb4b913135774d0a12acdf851
-  content_hash: sha256:1ff4aad29286c7309c56ceb37db96858066d40bce832296a13ba5844430191d8
+  content_hash: sha256:6accb162bc40376886f38a9d483cf2951831187a4347844bdb07d10562fdc81e
   is_dev: true
+  native_plugin:
+    name: gleam
+    root: .agents/plugins/gleam
+    fingerprint: sha256:9be6f9ff722a44268fb65c6cac1e6706b22154a6a175c2b0299850b7b281db75
+    marketplace:
+      name: apm-p-096c4da5
+      path: ./.agents/plugins
+  native_declared:
+  - claude
+  - copilot
 - repo_url: tylerbutler/apm-base
   name: apm-base
   host: github.com
@@ -101,8 +86,11 @@ dependencies:
     .github/instructions/use-ste.instructions.md: sha256:686d7f6f6172dd5c238371076383b2f67c0f4937465e6e53633936d294c9adbc
     .github/prompts/create-pr.prompt.md: sha256:5fcb1b64247130aec3a0ebd114ae6d127de44f7e824087033c468d8debb593a2
     .github/prompts/merge-upstream.prompt.md: sha256:bf990755d11f1e73610d9cde3b656aa175c7f63cdd8d069158302c6496a5b77e
-  content_hash: sha256:b06f81774f80441a375001e17e996916f4321c1776dd363c1834f58bc8bf2f17
+  content_hash: sha256:b48c9447434573c014ca3c9284760571ca082bd43de62d0f1a2d72551a23c09a
   is_dev: true
+  package_targets:
+  - claude
+  - copilot
 - repo_url: cloudflare/security-audit-skill
   name: security-audit-skill
   host: github.com
@@ -195,7 +183,7 @@ dependencies:
     .claude/skills/security-audit/validate-coverage-ledger.test.cjs: sha256:cfb9df26b03469a4279a70e7664a2a5434dd6f8c2c204e91f9b0aeb9dd71e648
     .claude/skills/security-audit/validate-findings.cjs: sha256:e85f232e36bfac0f866f244da50376692d6b45c690beadcb00608b0e6c8b5283
     .claude/skills/security-audit/validate-findings.test.cjs: sha256:b92001117a92c4161d43777a0ba2fa182a8a4d97f2304cc8c0cee5331497b73b
-  content_hash: sha256:414184860d72fa1d44fbdf8267672fec765ddab1f2e7c12f8c859122e2223adb
+  content_hash: sha256:92cffdd6bdb66c66bf62b372d287aa5fbe010da055ae723ed980f8bd33ae9877
   is_dev: true
 - repo_url: cursor/plugins
   name: unslop
@@ -215,7 +203,7 @@ dependencies:
   deployed_file_hashes:
     .agents/skills/unslop/SKILL.md: sha256:2b823fd069e031c1420180be8e0d4f5e2fd25bf2c428049e5c835c59a489b5e0
     .claude/skills/unslop/SKILL.md: sha256:2b823fd069e031c1420180be8e0d4f5e2fd25bf2c428049e5c835c59a489b5e0
-  content_hash: sha256:9bace43ba8cc2c76bfd18ce3f508381f490013cac2116d747553cfcd5cb44c88
+  content_hash: sha256:196f4cd36109c35ca1ab51b38bd177d7980865e945aa0f5f00dfd3ac46e0a080
   is_dev: true
 - repo_url: dietrichgebert/ponytail
   materialization_repo_url: DietrichGebert/ponytail
@@ -251,7 +239,6 @@ dependencies:
   - .claude/skills/ponytail-review
   - .claude/skills/ponytail-review/SKILL.md
   - .claude/skills/ponytail/SKILL.md
-  - .github/hooks/ponytail-copilot-hooks.json
   deployed_file_hashes:
     .agents/skills/ponytail-audit/SKILL.md: sha256:2b3223a02c386d1263e1b08343cb8eb3a53e444cdafb1d79e26c8ec2a8fcad28
     .agents/skills/ponytail-debt/SKILL.md: sha256:b5ec2762f6ba8c4af9ea7173aa6c9f91b88655a25e43f9de0264f6ce8722b25f
@@ -265,8 +252,7 @@ dependencies:
     .claude/skills/ponytail-help/SKILL.md: sha256:86ab0ce0af70cbeeeef499d5c884873b393f87f86401dcc45553662ce2c1eff9
     .claude/skills/ponytail-review/SKILL.md: sha256:33fe4ebe22a460924e5d4a261e223df22e409cc94ab76182bee9fb91a3ef022e
     .claude/skills/ponytail/SKILL.md: sha256:9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509
-    .github/hooks/ponytail-copilot-hooks.json: sha256:692b5148c3605d2ece2f081834b650c3c43d75cb272a7884dc40e9ce4425ef79
-  content_hash: sha256:9dbe4f5e14d64e490de439d51d6b8885dbbc3f7955551d540e7ccebc315f803f
+  content_hash: sha256:8d67405f6e00da4f009b36e4d459d147d6b3b2cc581c07203ebae603fde1f428
   is_dev: true
 - repo_url: hardikpandya/stop-slop
   name: stop-slop
@@ -308,7 +294,7 @@ dependencies:
     .claude/skills/stop-slop/references/examples.md: sha256:49c592899eb4457f95d0767e15e3143569e2cef50f2927c3174e62432984cd3d
     .claude/skills/stop-slop/references/phrases.md: sha256:4ca1b7e97123b5c67eff3dc97e5e977332e0b24021265c1553888a93ec33fa93
     .claude/skills/stop-slop/references/structures.md: sha256:ffbf1316c7fb5aaf552de005609a64a9639b546ecd76bfb0e482864d5bbe6f58
-  content_hash: sha256:2e93df9fc59dbc268f98b75b51be8751f8db4e8c3943bb7f4beafa244a05785a
+  content_hash: sha256:2dbfc72fcbf4ae9d11e1ee3448df3e107a5dc2cc7d8022329db0c1cc1660c0be
   is_dev: true
 - repo_url: juliusbrussee/caveman
   materialization_repo_url: JuliusBrussee/caveman
@@ -333,27 +319,9 @@ dependencies:
     .agents/skills/caveman-commit/SKILL.md: sha256:c788a282fc75b981b421dfdad5d84ea7f83f946c126daa39cfc7d3f97845e193
     .claude/skills/caveman-commit/README.md: sha256:a2e82924b487fc1845114c247b47c2d3c2d1bd60f90bbfa60e9831319eb964fa
     .claude/skills/caveman-commit/SKILL.md: sha256:c788a282fc75b981b421dfdad5d84ea7f83f946c126daa39cfc7d3f97845e193
-  content_hash: sha256:b416cf134b0f33ddadeca7977aebdbb2d3db79a166d0fce2e1aabeec98132766
+  content_hash: sha256:219aee9498d18a05866f986566c630292d8ea26c8a94e8cb9c014f544be3be2d
   is_dev: true
 deployments:
-- kind: project-relative
-  target: claude
-  value: .claude/agents/beam-vm-reviewer.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:ac71fee93fa8a8caa2cca9248fbd06a3666726c59de93b53feb346df8ce2512c
-- kind: project-relative
-  target: claude
-  value: .claude/agents/erlang-specialist.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:4bb6bf9b41f0f62cd0d779e0020b276c05ec68ebb4b913135774d0a12acdf851
 - kind: project-relative
   target: claude
   value: .claude/agents/slate-otp-expert.md
@@ -426,105 +394,6 @@ deployments:
   - juliusbrussee/caveman/skills/caveman-commit
   active_owner: juliusbrussee/caveman/skills/caveman-commit
   content_hash: sha256:c788a282fc75b981b421dfdad5d84ea7f83f946c126daa39cfc7d3f97845e193
-- kind: project-relative
-  target: claude
-  value: .claude/skills/changelog-authoring
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: null
-- kind: project-relative
-  target: claude
-  value: .claude/skills/changelog-authoring/LICENSE
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:82116f65007210345ac9421253256e894f477f1791a6b40c54046798736dcc3c
-- kind: project-relative
-  target: claude
-  value: .claude/skills/changelog-authoring/SKILL.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:9fa3edccf65b9d4b97f310aad5e0a5bc996bb42ac819012b44538263e505af62
-- kind: project-relative
-  target: claude
-  value: .claude/skills/changelog-authoring/evals/evals.json
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:493c7fa94038b2161d16841b4f9cb43437571695ca2933ffd79ee074160aa251
-- kind: project-relative
-  target: claude
-  value: .claude/skills/gleam-reference-docs
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: null
-- kind: project-relative
-  target: claude
-  value: .claude/skills/gleam-reference-docs/SKILL.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:7d3dd41722242d3cd627aae529ffd919391c8ff8a6be950c9ef61cd0b193c531
-- kind: project-relative
-  target: claude
-  value: .claude/skills/gleam-reference-docs/assets/generate-reference.mjs
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:a2581e009f9fe189a02681ad29d410a9e55a7c0a399de498bf5710ef539e6f43
-- kind: project-relative
-  target: claude
-  value: .claude/skills/gleam-reference-docs/evals/evals.json
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:9da907b7e7c07b3529d20d3ee2cf80b6d7f4bc8794ad151b550896268f1f29db
-- kind: project-relative
-  target: claude
-  value: .claude/skills/gleam-review
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: null
-- kind: project-relative
-  target: claude
-  value: .claude/skills/gleam-review/SKILL.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:1d510df9a726b675f5a7de84508eb668828e5f14b36ca96139867b29db502d17
-- kind: project-relative
-  target: claude
-  value: .claude/skills/gleam-review/references/conventions.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:cd0b6dee401eff48c7afcb83db73ee5971e2563989f266dfd58bd93b997fe6ed
 - kind: project-relative
   target: claude
   value: .claude/skills/humanizer
@@ -1004,105 +873,6 @@ deployments:
   content_hash: sha256:c788a282fc75b981b421dfdad5d84ea7f83f946c126daa39cfc7d3f97845e193
 - kind: project-relative
   target: copilot
-  value: .agents/skills/changelog-authoring
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: null
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/changelog-authoring/LICENSE
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:82116f65007210345ac9421253256e894f477f1791a6b40c54046798736dcc3c
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/changelog-authoring/SKILL.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:9fa3edccf65b9d4b97f310aad5e0a5bc996bb42ac819012b44538263e505af62
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/changelog-authoring/evals/evals.json
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:493c7fa94038b2161d16841b4f9cb43437571695ca2933ffd79ee074160aa251
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/gleam-reference-docs
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: null
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/gleam-reference-docs/SKILL.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:7d3dd41722242d3cd627aae529ffd919391c8ff8a6be950c9ef61cd0b193c531
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/gleam-reference-docs/assets/generate-reference.mjs
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:a2581e009f9fe189a02681ad29d410a9e55a7c0a399de498bf5710ef539e6f43
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/gleam-reference-docs/evals/evals.json
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:9da907b7e7c07b3529d20d3ee2cf80b6d7f4bc8794ad151b550896268f1f29db
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/gleam-review
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: null
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/gleam-review/SKILL.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:1d510df9a726b675f5a7de84508eb668828e5f14b36ca96139867b29db502d17
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/gleam-review/references/conventions.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:cd0b6dee401eff48c7afcb83db73ee5971e2563989f266dfd58bd93b997fe6ed
-- kind: project-relative
-  target: copilot
   value: .agents/skills/humanizer
   runtime: null
   scope: project
@@ -1553,24 +1323,6 @@ deployments:
   content_hash: sha256:2b823fd069e031c1420180be8e0d4f5e2fd25bf2c428049e5c835c59a489b5e0
 - kind: project-relative
   target: copilot
-  value: .github/agents/beam-vm-reviewer.agent.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:ac71fee93fa8a8caa2cca9248fbd06a3666726c59de93b53feb346df8ce2512c
-- kind: project-relative
-  target: copilot
-  value: .github/agents/erlang-specialist.agent.md
-  runtime: null
-  scope: project
-  owners:
-  - tylerbutler/agent-marketplace/plugins/gleam
-  active_owner: tylerbutler/agent-marketplace/plugins/gleam
-  content_hash: sha256:4bb6bf9b41f0f62cd0d779e0020b276c05ec68ebb4b913135774d0a12acdf851
-- kind: project-relative
-  target: copilot
   value: .github/agents/slate-otp-expert.agent.md
   runtime: null
   scope: project
@@ -1587,15 +1339,6 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:7cfb6b1fcacdc044d07d98908cadcdeaca6996159a95274af6f5ebd34d96b383
-- kind: project-relative
-  target: copilot
-  value: .github/hooks/ponytail-copilot-hooks.json
-  runtime: null
-  scope: project
-  owners:
-  - dietrichgebert/ponytail
-  active_owner: dietrichgebert/ponytail
-  content_hash: sha256:692b5148c3605d2ece2f081834b650c3c43d75cb272a7884dc40e9ce4425ef79
 - kind: project-relative
   target: copilot
   value: .github/instructions/use-ste.instructions.md

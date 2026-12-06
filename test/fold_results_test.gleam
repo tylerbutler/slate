@@ -1,3 +1,4 @@
+import fold_short_circuit_test.{check_fold_cleanup}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
@@ -138,14 +139,21 @@ pub fn set_fold_results_success_test() -> Nil {
   let assert Ok(Nil) = set.insert(table, "c", 30)
 
   let assert Ok(sum) =
-    set.fold_results(table, 0, fn(acc, entry) {
-      case entry {
-        Ok(#(_key, value)) -> acc + value
-        Error(_) -> acc
-      }
+    check_fold_cleanup(table, fn() {
+      set.fold_results(table, 0, fn(acc, entry) {
+        case entry {
+          Ok(#(_key, value)) -> acc + value
+          Error(_) -> acc
+        }
+      })
     })
   assert sum == 60
 
+  assert check_fold_cleanup(table, fn() {
+      set.fold(table, 0, fn(acc, _, value) { acc + value })
+    })
+    == Ok(60)
+  let assert Ok(Nil) = set.insert(table, "after fold", 40)
   let assert Ok(Nil) = set.close(table)
   test_helper.cleanup(path)
 }
@@ -159,14 +167,21 @@ pub fn bag_fold_results_success_test() -> Nil {
   let assert Ok(Nil) = bag.insert(table, "b", 3)
 
   let assert Ok(sum) =
-    bag.fold_results(table, 0, fn(acc, entry) {
-      case entry {
-        Ok(#(_key, value)) -> acc + value
-        Error(_) -> acc
-      }
+    check_fold_cleanup(table, fn() {
+      bag.fold_results(table, 0, fn(acc, entry) {
+        case entry {
+          Ok(#(_key, value)) -> acc + value
+          Error(_) -> acc
+        }
+      })
     })
   assert sum == 6
 
+  assert check_fold_cleanup(table, fn() {
+      bag.fold(table, 0, fn(acc, _, value) { acc + value })
+    })
+    == Ok(6)
+  let assert Ok(Nil) = bag.insert(table, "after fold", 4)
   let assert Ok(Nil) = bag.close(table)
   test_helper.cleanup(path)
 }
@@ -184,14 +199,21 @@ pub fn duplicate_bag_fold_results_success_test() -> Nil {
   let assert Ok(Nil) = duplicate_bag.insert(table, "b", 3)
 
   let assert Ok(sum) =
-    duplicate_bag.fold_results(table, 0, fn(acc, entry) {
-      case entry {
-        Ok(#(_key, value)) -> acc + value
-        Error(_) -> acc
-      }
+    check_fold_cleanup(table, fn() {
+      duplicate_bag.fold_results(table, 0, fn(acc, entry) {
+        case entry {
+          Ok(#(_key, value)) -> acc + value
+          Error(_) -> acc
+        }
+      })
     })
   assert sum == 5
 
+  assert check_fold_cleanup(table, fn() {
+      duplicate_bag.fold(table, 0, fn(acc, _, value) { acc + value })
+    })
+    == Ok(5)
+  let assert Ok(Nil) = duplicate_bag.insert(table, "after fold", 4)
   let assert Ok(Nil) = duplicate_bag.close(table)
   test_helper.cleanup(path)
 }
@@ -227,11 +249,13 @@ pub fn set_fold_results_skips_decode_errors_test() -> Nil {
 
   // All entries fail to decode — skip pattern should yield empty list
   let assert Ok(items) =
-    set.fold_results(table2, [], fn(acc, entry) {
-      case entry {
-        Ok(#(key, value)) -> [#(key, value), ..acc]
-        Error(_) -> acc
-      }
+    check_fold_cleanup(table2, fn() {
+      set.fold_results(table2, [], fn(acc, entry) {
+        case entry {
+          Ok(#(key, value)) -> [#(key, value), ..acc]
+          Error(_) -> acc
+        }
+      })
     })
   assert items == []
 
@@ -254,11 +278,13 @@ pub fn bag_fold_results_skips_decode_errors_test() -> Nil {
     bag.open(path, key_decoder: decode.int, value_decoder: decode.string)
 
   let assert Ok(items) =
-    bag.fold_results(table2, [], fn(acc, entry) {
-      case entry {
-        Ok(#(key, value)) -> [#(key, value), ..acc]
-        Error(_) -> acc
-      }
+    check_fold_cleanup(table2, fn() {
+      bag.fold_results(table2, [], fn(acc, entry) {
+        case entry {
+          Ok(#(key, value)) -> [#(key, value), ..acc]
+          Error(_) -> acc
+        }
+      })
     })
   assert items == []
 
@@ -285,11 +311,13 @@ pub fn duplicate_bag_fold_results_skips_decode_errors_test() -> Nil {
     )
 
   let assert Ok(items) =
-    duplicate_bag.fold_results(table2, [], fn(acc, entry) {
-      case entry {
-        Ok(#(key, value)) -> [#(key, value), ..acc]
-        Error(_) -> acc
-      }
+    check_fold_cleanup(table2, fn() {
+      duplicate_bag.fold_results(table2, [], fn(acc, entry) {
+        case entry {
+          Ok(#(key, value)) -> [#(key, value), ..acc]
+          Error(_) -> acc
+        }
+      })
     })
   assert items == []
 

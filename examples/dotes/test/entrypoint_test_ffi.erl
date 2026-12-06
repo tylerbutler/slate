@@ -1,8 +1,16 @@
 -module(entrypoint_test_ffi).
--export([exercise/2, run/2, port/2, start_web/1, start_tui/1, columns/0, rows/0]).
+-export([exercise/2, run/2, port/2, start_web/1, start_tui/1, columns/0, rows/0,
+         command/1, load/0, open/0, cli_outcomes/1, cli_main/2,
+         close_cli/1, halt_cli/1]).
 
-%% Disposable-VM tests of the real public main functions. Only directory/port
-%% selection and terminal IO are redirected; no UI logic or Store is forged.
+%% Disposable-VM tests of the real public main functions. Input and lifecycle
+%% boundaries are instrumented; no dispatch logic or Store is forged.
+exercise(cli_commands, Directory) ->
+    ok = application:set_env(dotes_entrypoint_test, directory, Directory),
+    %% Rewrite only the two CLI input boundaries, not Store or dispatch logic.
+    patch(dotes),
+    nil = store_fault_cases:cli_commands(Directory),
+    nil;
 exercise(Mode, Directory) ->
     ok = application:set_env(dotes_entrypoint_test, directory, Directory),
     ok = application:set_env(dotes_entrypoint_test, mode, Mode),
@@ -35,6 +43,10 @@ rewrite({remote, L, {atom, ML, Module}, {atom, FL, Function}} = Original) ->
         {shore, start} -> start_tui;
         {io, columns} -> columns;
         {io, rows} -> rows;
+        {argv, load} -> load;
+        {'dotes@store', open} -> open;
+        {'dotes@store', close} -> close_cli;
+        {erlang, halt} -> halt_cli;
         _ -> none
     end,
     case Replacement of
@@ -45,6 +57,363 @@ rewrite(Tuple) when is_tuple(Tuple) ->
     list_to_tuple([rewrite(Element) || Element <- tuple_to_list(Tuple)]);
 rewrite(List) when is_list(List) -> [rewrite(Element) || Element <- List];
 rewrite(Value) -> Value.
+
+load() ->
+    %% argv 1.0.2 Argv is {argv, Runtime, Program, Arguments}. Keep the real
+    %% runtime/program fields; only the test command arguments change.
+    {argv, Runtime, Program, _} = argv:load(),
+    {ok, Arguments} = application:get_env(dotes_entrypoint_test, arguments),
+    {argv, Runtime, Program, Arguments}.
+
+open() ->
+    {ok, Directory} = application:get_env(dotes_entrypoint_test, directory),
+    'dotes@store':open_in(Directory).
+
+close_cli(Store) ->
+    Result = 'dotes@store':close(Store),
+    case application:get_env(dotes_entrypoint_test, cli_case) of
+        undefined -> Result;
+        {ok, Case} ->
+            %% Count completed calls, not merely entry into the close function.
+            put(cli_closes, get(cli_closes) + 1),
+            case Case of
+                close_failure -> injected_close(Result);
+                command_and_close_failure -> injected_close(Result);
+                _ -> Result
+            end
+    end.
+
+injected_close({ok, nil}) ->
+    %% A typed Store.Error, after actual cleanup. No opaque handle is forged.
+    {error, {storage, {unexpected_error, <<"test close failure">>}}}.
+
+halt_cli(Status) ->
+    {ok, Case} = application:get_env(dotes_entrypoint_test, cli_case),
+    1 = expected_status(Case),
+    1 = Status,
+    verify_cli_cleanup(Case),
+    %% Not a fake exit or return-only assertion: terminate this OS process.
+    erlang:halt(Status).
+
+cli_main(Case, Directory) ->
+    ok = application:set_env(dotes_entrypoint_test, directory, Directory),
+    ok = application:set_env(dotes_entrypoint_test, cli_case, Case),
+    ok = application:set_env(dotes_entrypoint_test, arguments, cli_arguments(Case)),
+    put(cli_closes, 0),
+    Fault = case Case of real_close_failure -> cleanup_failures; _ -> none end,
+    nil = store_test_ffi:install(Fault),
+    case Case of
+        open_failure ->
+            ok = filelib:ensure_dir(filename:join(Directory, "notes.dets")),
+            ok = file:write_file(filename:join(Directory, "notes.dets"), <<"not DETS">>);
+        legacy_edit ->
+            {ok, Store} = open(),
+            {ok, 1} = 'dotes@store':create_note(Store, <<"original">>, <<"before">>),
+            {ok, nil} = 'dotes@store':close(Store),
+            SeedCloses = four_closes(),
+            SeedCloses = store_test_ffi:close_attempts();
+        _ -> ok
+    end,
+    patch(dotes),
+    nil = dotes:main(),
+    %% A failed main returning Nil is a failure, even if it printed an error.
+    0 = expected_status(Case),
+    verify_cli_cleanup(Case),
+    erlang:halt(0).
+
+cli_arguments(invalid_id) -> [<<"show">>, <<"not-an-id">>];
+cli_arguments(command_failure) -> [<<"show">>, <<"19">>];
+cli_arguments(command_and_close_failure) -> [<<"show">>, <<"19">>];
+cli_arguments(numeric_create) -> [<<"create">>, <<"1">>, <<"numeric body">>];
+cli_arguments(legacy_create) -> [<<"save">>, <<"legacy title">>, <<"legacy body">>];
+cli_arguments(legacy_edit) -> [<<"save">>, <<"1">>, <<"after">>];
+cli_arguments(help) -> [];
+cli_arguments(Case) when Case =:= open_failure; Case =:= close_failure;
+                         Case =:= real_close_failure; Case =:= empty_list -> [<<"show">>].
+
+expected_status(Case) when Case =:= numeric_create; Case =:= legacy_create;
+                           Case =:= legacy_edit; Case =:= help;
+                           Case =:= empty_list -> 0;
+expected_status(_) -> 1.
+
+four_closes() ->
+    [<<"history.dets">>, <<"tags.dets">>, <<"notes.dets">>, <<"counter.dets">>].
+
+verify_cli_cleanup(Case) ->
+    %% Runs in the original main caller, still alive, immediately before halt
+    %% (or after a successful Nil return). Never retry acquisition.
+    ExpectedCalls = case Case of
+        invalid_id -> 0;
+        open_failure -> 0;
+        help -> 0;
+        _ -> 1
+    end,
+    ExpectedCalls = get(cli_closes),
+    ExpectedAttempts = case Case of
+        invalid_id -> [];
+        open_failure -> [<<"counter.dets">>];
+        help -> [];
+        _ -> four_closes()
+    end,
+    ExpectedAttempts = store_test_ffi:close_attempts(),
+    {ok, Directory} = application:get_env(dotes_entrypoint_test, directory),
+    case Case of
+        open_failure ->
+            %% Remove only the deliberate corrupt fixture, after failed open
+            %% has unwound counter. Reopen proves that unwind was explicit.
+            ok = file:delete(filename:join(Directory, "notes.dets"));
+        _ -> ok
+    end,
+    case Case of
+        real_close_failure ->
+            %% Real close faults quarantine tags/history until VM exit. Prove
+            %% all four closes were attempted, without manually unlocking them.
+            {error, {sessions, [{session_issue, tags,
+                {acquisition_failed, busy}}]}} = open(),
+            [<<"notes.dets">>, <<"counter.dets">>] =
+                store_test_ffi:close_attempts();
+        _ ->
+            {ok, Store} = open(),
+            verify_cli_note(Case, Store),
+            {ok, nil} = 'dotes@store':close(Store),
+            ReopenedCloses = four_closes(),
+            ReopenedCloses = store_test_ffi:close_attempts()
+    end,
+    %% Independent evidence survives real halt; assertions cannot be hidden by
+    %% teardown releasing locks. Only this disposable directory is written.
+    ok = file:write_file(filename:join(Directory, "cli-verified"),
+                         term_to_binary({Case, ExpectedCalls, ExpectedAttempts})).
+
+verify_cli_note(numeric_create, Store) ->
+    {ok, {note, <<"1">>, <<"numeric body">>, _}} =
+        'dotes@store':get_note(Store, 1);
+verify_cli_note(legacy_create, Store) ->
+    {ok, {note, <<"legacy title">>, <<"legacy body">>, _}} =
+        'dotes@store':get_note(Store, 1);
+verify_cli_note(legacy_edit, Store) ->
+    {ok, {note, <<"original">>, <<"after">>, _}} =
+        'dotes@store':get_note(Store, 1),
+    {ok, [{revision, <<"before">>, _}]} = 'dotes@store':get_history(Store, 1);
+verify_cli_note(_, _) -> ok.
+
+cli_outcomes(Directory) ->
+    Cases = [invalid_id, open_failure, command_failure, close_failure,
+             command_and_close_failure, real_close_failure, numeric_create,
+             legacy_edit, legacy_create, help, empty_list],
+    lists:foreach(fun(Case) ->
+        Path = filename:absname(filename:join(Directory, atom_to_list(Case))),
+        cli_vm(Case, Path, fun(Status, Stdout, Stderr) ->
+            ExpectedStatus = expected_status(Case),
+            ExpectedStatus = Status,
+            {ok, Proof} = file:read_file(filename:join(Path, "cli-verified")),
+            {Case, _, _} = binary_to_term(Proof, [safe]),
+            assert_cli_output(Case, Stdout, Stderr)
+        end)
+    end, Cases),
+    cleanup_cli_directory(Directory),
+    nil.
+
+cleanup_cli_directory(Path) ->
+    case file:del_dir_r(Path) of
+        ok -> ok;
+        {error, enoent} -> ok;
+        Error -> error({fixture_cleanup_failed, Path, Error})
+    end.
+
+assert_cli_output(Case, Stdout, Stderr) ->
+    Missing = <<"Error: No value was found for the requested key.\n">>,
+    Close = <<"Error closing store: An unexpected DETS error occurred.\n">>,
+    Empty = <<"No notes yet.">>,
+    case Case of
+        invalid_id ->
+            <<>> = Stdout,
+            <<"Error: 'not-an-id' is not a valid note ID\n">> = Stderr;
+        open_failure ->
+            <<>> = Stdout,
+            true = binary:match(Stderr, <<"Error opening store:">>) =/= nomatch;
+        command_failure -> <<>> = Stdout, Missing = Stderr;
+        close_failure ->
+            true = binary:match(Stdout, Empty) =/= nomatch,
+            Close = Stderr;
+        command_and_close_failure ->
+            <<>> = Stdout,
+            Combined = <<Missing/binary, Close/binary>>,
+            Combined = Stderr;
+        real_close_failure ->
+            <<"No notes yet. Create one with: dotes create \"Title\" \"Body\"\n">>
+                = Stdout,
+            true = binary:match(Stderr, <<"Error closing store:">>) =/= nomatch,
+            true = binary:match(Stderr, <<"history:">>) =/= nomatch,
+            true = binary:match(Stderr, <<"tags:">>) =/= nomatch;
+        Create when Create =:= numeric_create; Create =:= legacy_create ->
+            <<>> = Stderr,
+            <<"✓ Created note #1\n"/utf8>> = Stdout;
+        legacy_edit ->
+            <<>> = Stderr,
+            <<"✓ Updated note #1\n"/utf8>> = Stdout;
+        help ->
+            <<>> = Stderr,
+            true = binary:match(Stdout, <<"Usage:">>) =/= nomatch;
+        empty_list ->
+            <<>> = Stderr,
+            true = binary:match(Stdout, Empty) =/= nomatch
+    end.
+
+%% Node is already a repository tool. Its child_process pipes capture the real
+%% OS streams separately, without replacing Gleam IO or merging stderr. The
+%% small line protocol is test-only; argv is passed directly, never via a shell.
+cli_vm(Case, Directory, Check) ->
+    %% Gleam strings are binaries; port environment values require charlists.
+    Path = unicode:characters_to_list(Directory),
+    Erl = require_cli_executable("erl",
+        os:find_executable("erl", filename:join(code:root_dir(), "bin"))),
+    Paths = [unicode:characters_to_list(filename:absname(P))
+             || P <- code:get_path(), filelib:is_dir(P)],
+    ok = filelib:ensure_dir(filename:join(Path, "cli-verified")),
+    Eval = lists:flatten(io_lib:format("entrypoint_test_ffi:cli_main(~w, ~w).",
+                                      [Case, unicode:characters_to_binary(Path)])),
+    Script =
+        "const {spawn}=require('node:child_process');"
+        "const [exe,...args]=process.argv.slice(1);"
+        "const c=spawn(exe,args,{stdio:['ignore','pipe','pipe']});"
+        "const timer=setTimeout(()=>c.kill('SIGKILL'),15000);"
+        "process.stdin.on('data',()=>c.kill('SIGKILL'));"
+        "process.stdin.on('end',()=>c.kill('SIGKILL'));"
+        "const emit=(tag,b)=>{for(let i=0;i<b.length;i+=4096)"
+        "process.stdout.write(tag+b.subarray(i,i+4096).toString('base64')+'\\n');};"
+        "c.stdout.on('data',b=>emit('O',b));"
+        "c.stderr.on('data',b=>emit('E',b));"
+        "c.on('error',e=>emit('E',Buffer.from(String(e))));"
+        "c.on('close',(code,signal)=>{clearTimeout(timer);"
+        "process.stdin.destroy();process.stdout.write('C\\n');"
+        "process.exitCode=signal?124:(code===null?125:code);});",
+    Node = require_cli_executable("node", os:find_executable("node")),
+    Port = open_port({spawn_executable, Node},
+        [binary, exit_status, use_stdio, {line, 65536},
+         {cd, Path}, {env, [{"ERL_CRASH_DUMP", filename:join(Path, "erl_crash.dump")}]},
+         {args, ["-e", Script, Erl, "+S", "2:2", "+A", "1", "-noshell",
+                 "-pa"] ++ Paths ++ ["-eval", Eval]}]),
+    try
+        true = unlink(Port),
+        {Status, Stdout, Stderr} =
+            cli_vm_output(Port, [], [],
+                          erlang:monotonic_time(millisecond) + 25000),
+        Check(Status, Stdout, Stderr)
+    after
+        %% Covers collection failures and assertions as well as successful halt.
+        %% A failed confirmation raises before deletion, preserving sidecars.
+        finish_cli_vm(Port, Path),
+        cleanup_cli_directory(Path)
+    end.
+
+require_cli_executable(Name, false) ->
+    error({cli_executable_not_found, Name});
+require_cli_executable(_Name, Path) ->
+    Path.
+
+finish_cli_vm(Port, Path) ->
+    try
+        %% Ask only this wrapper to kill its own child. Its existing timer is
+        %% also a fallback; never launch a shell or kill an unrelated OS PID.
+        case erlang:port_info(Port) of
+            undefined -> ok;
+            _ ->
+                try port_command(Port, <<"stop\n">>)
+                catch error:badarg -> ok %% Port exited between inspection/send.
+                end
+        end,
+        confirm_cli_exit(Port, false, false,
+                         erlang:monotonic_time(millisecond) + 5000, Path)
+    after
+        %% Closing a port alone is NOT proof that its OS child has exited.
+        %% This releases the known port even when confirmation failed.
+        try port_close(Port)
+        catch error:badarg -> ok
+        end
+    end.
+
+confirm_cli_exit(_Port, true, true, _Deadline, _Path) -> ok;
+confirm_cli_exit(Port, ChildClosed, WrapperExited, Deadline, Path) ->
+    Remaining = Deadline - erlang:monotonic_time(millisecond),
+    %% A continuous stream of owned-port messages must not extend the bound.
+    case Remaining =< 0 of
+        true ->
+            error({cli_termination_unconfirmed, Path, ChildClosed, WrapperExited});
+        false -> confirm_cli_exit_event(Port, ChildClosed, WrapperExited,
+                                        Deadline, Remaining, Path)
+    end.
+
+confirm_cli_exit_event(Port, ChildClosed, WrapperExited, Deadline, Remaining, Path) ->
+    receive
+        {Port, {data, {eol, <<"C">>}}} ->
+            confirm_cli_exit(Port, true, WrapperExited, Deadline, Path);
+        {Port, {exit_status, _}} ->
+            confirm_cli_exit(Port, ChildClosed, true, Deadline, Path);
+        {Port, {data, _}} ->
+            confirm_cli_exit(Port, ChildClosed, WrapperExited, Deadline, Path)
+    after Remaining ->
+        error({cli_termination_unconfirmed, Path, ChildClosed, WrapperExited})
+    end.
+
+cli_vm_output(Port, Out, Err, Deadline) ->
+    Remaining = Deadline - erlang:monotonic_time(millisecond),
+    case Remaining =< 0 of
+        true -> error(cli_vm_timeout);
+        false -> cli_vm_output_event(Port, Out, Err, Deadline, Remaining)
+    end.
+
+cli_vm_output_event(Port, Out, Err, Deadline, Remaining) ->
+    receive
+        {Port, {data, {eol, <<"O", Data/binary>>}}} ->
+            cli_vm_output(Port, [base64:decode(Data) | Out], Err, Deadline);
+        {Port, {data, {eol, <<"E", Data/binary>>}}} ->
+            cli_vm_output(Port, Out, [base64:decode(Data) | Err], Deadline);
+        {Port, {data, {_, Data}}} when Data =/= <<"C">> ->
+            %% Preserve launcher diagnostics, still waiting for actual OS exit.
+            cli_vm_output(Port, Out, [Data | Err], Deadline);
+        {Port, {exit_status, Status}} ->
+            %% Retain the actual OS exit event for teardown's two-part proof.
+            %% The child-close acknowledgement remains untouched in the mailbox.
+            self() ! {Port, {exit_status, Status}},
+            {Status, iolist_to_binary(lists:reverse(Out)),
+             iolist_to_binary(lists:reverse(Err))}
+    after Remaining ->
+        error(cli_vm_timeout)
+    end.
+
+command(Arguments) ->
+    Previous = application:get_env(dotes_entrypoint_test, arguments),
+    ok = application:set_env(dotes_entrypoint_test, arguments, Arguments),
+    {trap_exit, Trap} = process_info(self(), trap_exit),
+    Reference = make_ref(),
+    self() ! {unrelated_cli_message, Reference},
+    {messages, Before} = process_info(self(), messages),
+    OriginalLeader = group_leader(),
+    try
+        %% capture_output asserts the actual main result is nil, not a
+        %% success-shaped substitute. Its recorder has a bounded reply wait.
+        Output = store_test_ffi:capture_output(fun dotes:main/0),
+        {trap_exit, Trap} = process_info(self(), trap_exit),
+        {messages, Before} = process_info(self(), messages),
+        OriginalLeader = group_leader(),
+        %% No retry and no caller exit: main must release every real session
+        %% before it returns, even for help and an empty list.
+        {ok, Store} = open(),
+        {ok, nil} = 'dotes@store':close(Store),
+        {messages, Before} = process_info(self(), messages),
+        Output
+    after
+        case Previous of
+            {ok, Value} ->
+                application:set_env(dotes_entrypoint_test, arguments, Value);
+            undefined ->
+                application:unset_env(dotes_entrypoint_test, arguments)
+        end,
+        %% Remove only this fixture's message, even when an assertion fails.
+        receive {unrelated_cli_message, Reference} -> ok
+        after 0 -> error(cli_consumed_unrelated_message)
+        end
+    end.
 
 run(_DefaultDirectory, Start) ->
     {ok, Directory} = application:get_env(dotes_entrypoint_test, directory),

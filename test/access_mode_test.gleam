@@ -21,21 +21,6 @@ fn expect_access_denied(
     )
 }
 
-// OTP/platform versions can reject delete_all at the access check or at the
-// file driver. Assert only these known reasons, not an arbitrary error.
-fn expect_delete_all_denied(
-  result: Result(a, slate.DetsError),
-  path: String,
-) -> Nil {
-  let assert Error(slate.AccessDenied(context)) = result
-  assert context.path
-    == file_error_test_helper.context(path, "access_mode").path
-  assert list.contains(
-    ["access_mode", "{error,einval}", "{error,eacces}"],
-    context.reason,
-  )
-}
-
 // ── Set: read-only prevents writes ──────────────────────────────────────
 
 pub fn set_readonly_lookup_test() -> Nil {
@@ -117,12 +102,10 @@ pub fn set_readonly_delete_all_fails_test() -> Nil {
       key_decoder: decode.string,
       value_decoder: decode.string,
     )
-  expect_delete_all_denied(set.delete_all(read_only_table), path)
-  let _ = set.close(read_only_table)
-  let assert Ok(read_write_table) =
-    set.open(path, key_decoder: decode.string, value_decoder: decode.string)
-  let assert Ok("val") = set.lookup(read_write_table, key: "key")
-  let assert Ok(Nil) = set.close(read_write_table)
+  expect_access_denied(set.delete_all(read_only_table), path)
+  let assert Ok("val") = set.lookup(read_only_table, key: "key")
+  let assert Ok(Nil) = set.close(read_only_table)
+  assert set.delete_all(read_only_table) == Error(slate.TableDoesNotExist)
   test_helper.cleanup(path)
 }
 
@@ -294,6 +277,7 @@ pub fn bag_readonly_delete_all_fails_test() -> Nil {
   let assert Ok(table) =
     bag.open(path, key_decoder: decode.string, value_decoder: decode.string)
   let assert Ok(Nil) = bag.insert(table, "k", "v")
+  let assert Ok(Nil) = bag.insert(table, "k", "w")
   let assert Ok(Nil) = bag.close(table)
   let assert Ok(read_only_table) =
     bag.open_with_access(
@@ -303,12 +287,11 @@ pub fn bag_readonly_delete_all_fails_test() -> Nil {
       key_decoder: decode.string,
       value_decoder: decode.string,
     )
-  expect_delete_all_denied(bag.delete_all(read_only_table), path)
-  let _ = bag.close(read_only_table)
-  let assert Ok(read_write_table) =
-    bag.open(path, key_decoder: decode.string, value_decoder: decode.string)
-  let assert Ok(["v"]) = bag.lookup(read_write_table, key: "k")
-  let assert Ok(Nil) = bag.close(read_write_table)
+  expect_access_denied(bag.delete_all(read_only_table), path)
+  let assert Ok(values) = bag.lookup(read_only_table, key: "k")
+  assert list.sort(values, string.compare) == ["v", "w"]
+  let assert Ok(Nil) = bag.close(read_only_table)
+  assert bag.delete_all(read_only_table) == Error(slate.TableDoesNotExist)
   test_helper.cleanup(path)
 }
 
@@ -371,6 +354,7 @@ pub fn duplicate_bag_readonly_delete_all_fails_test() -> Nil {
       value_decoder: decode.string,
     )
   let assert Ok(Nil) = duplicate_bag.insert(table, "k", "v")
+  let assert Ok(Nil) = duplicate_bag.insert(table, "k", "v")
   let assert Ok(Nil) = duplicate_bag.close(table)
   let assert Ok(read_only_table) =
     duplicate_bag.open_with_access(
@@ -380,8 +364,11 @@ pub fn duplicate_bag_readonly_delete_all_fails_test() -> Nil {
       key_decoder: decode.string,
       value_decoder: decode.string,
     )
-  expect_delete_all_denied(duplicate_bag.delete_all(read_only_table), path)
-  let _ = duplicate_bag.close(read_only_table)
+  expect_access_denied(duplicate_bag.delete_all(read_only_table), path)
+  let assert Ok(["v", "v"]) = duplicate_bag.lookup(read_only_table, key: "k")
+  let assert Ok(Nil) = duplicate_bag.close(read_only_table)
+  assert duplicate_bag.delete_all(read_only_table)
+    == Error(slate.TableDoesNotExist)
   test_helper.cleanup(path)
 }
 

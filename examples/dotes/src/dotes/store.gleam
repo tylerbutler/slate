@@ -298,7 +298,8 @@ fn own(
           }
         })
       {
-        True -> io.println("Error closing store: " <> error_message(error))
+        True ->
+          io.println_error("Error closing store: " <> error_message(error))
         False -> Nil
       }
     _ -> Nil
