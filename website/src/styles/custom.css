@@ -108,15 +108,16 @@ site-search button[data-open-modal] {
 		border: 0;
 	}
 
-	.sl-markdown-content .slate-comparison td:first-child {
+	.sl-markdown-content .slate-comparison tbody th {
 		display: block;
+		padding: 0.125rem 0;
 		padding-bottom: 0.375rem;
+		border: 0;
 		color: var(--slate-body-text);
-		font-weight: 600;
 	}
 
-	.sl-markdown-content .slate-comparison td:not(:first-child)::before {
-		content: attr(data-label);
+	.sl-markdown-content .slate-comparison td::before {
+		content: attr(data-label) / "";
 		color: var(--sl-color-gray-2);
 		font-weight: 600;
 	}
@@ -173,7 +174,7 @@ starlight-toc a[aria-current='true'] {
 	--slate-body-text: var(--sl-color-gray-1);
 	--slate-panel-background: var(--sl-color-gray-6);
 	--slate-panel-border: var(--sl-color-gray-5);
-	/* Chalk Signature Rule (DESIGN.md): logo + splash h1 only, never interactive. */
+	/* Chalk text color for the splash heading only. */
 	--slate-chalk-accent: #ff6ea2;
 }
 /* Light mode colors. */

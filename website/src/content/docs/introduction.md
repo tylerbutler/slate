@@ -17,7 +17,7 @@ That is enough for many programs, but not all. Use DETS when you need persistent
 
 DETS accepts any Erlang term, so a file can contain data that your program does not expect. slate adds types in two places to protect you.
 
-First, each table type has its own handle type in the `slate/set`, `slate/bag`, and `slate/duplicate_bag` modules. Thus you cannot pass a bag to a set operation. The modules share a core API. Set and bag tables also provide `insert_new`, with different duplicate rules. Only set tables provide `update_counter`.
+First, each table type has its own handle type in the `slate/set`, `slate/bag`, and `slate/duplicate_bag` modules. Thus you cannot pass a bag to a set operation. The modules share a core API.
 
 Second, you provide key and value decoders when you open a table. Reads return a decode error if the stored data does not match the expected types. Opening a table does not check all its entries, so a bad entry shows only when you read it.
 

@@ -58,57 +58,58 @@ pub fn main() {
   )
   set.lookup(users, key: "alice")
 }
-// Ok(42), and the table is closed
 ```
+
+On success, `main` returns `Ok(42)` with the table closed. This example does not print the value. To see it in your terminal, follow the [quick start](/quick-start/).
 
 Gleam's `use value <- function(...)` syntax passes the rest of the block as a callback. Here, `with_table` supplies `users` and attempts to close the table when the callback returns. The decoders define the key and value types expected from disk; `result.try` stops early if the insert fails.
 
-Because the age is in a file, it stays there after the node restarts. Closing the table is what makes this reliable: an abnormal node shutdown can lose pending writes and leave the file needing repair. The [quick start](/quick-start/) runs this example and then reads the age in a new VM. The [table cleanup guide](/advanced/with-table/) explains cleanup and repair options.
+Because the age is in a file, it stays there after the node restarts. Closing the table is what makes this reliable: an abnormal node shutdown can lose pending writes and leave the file needing repair. The [table cleanup guide](/advanced/with-table/) explains cleanup and repair options.
 
 ## When to use DETS
 
 DETS is between a plain file and a full database:
 
-<table class="slate-comparison">
+<table class="slate-comparison" role="table">
 	<caption class="sr-only">Storage approaches at a glance</caption>
-	<thead>
-		<tr>
+	<thead role="rowgroup">
+		<tr role="row">
 			<th scope="col">Approach</th>
 			<th scope="col">Setup</th>
 			<th scope="col">Persistence</th>
 			<th scope="col">Query capability</th>
 		</tr>
 	</thead>
-	<tbody>
-		<tr>
-			<td>JSON file</td>
-			<td data-label="Setup">File I/O and serialization</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">None</td>
+	<tbody role="rowgroup">
+		<tr role="row">
+			<th scope="row" role="rowheader">JSON file</th>
+			<td role="cell" data-label="Setup">File I/O and serialization</td>
+			<td role="cell" data-label="Persistence">Yes</td>
+			<td role="cell" data-label="Queries">None</td>
 		</tr>
-		<tr>
-			<td><strong>DETS (slate)</strong></td>
-			<td data-label="Setup"><strong>Included in OTP; add slate for Gleam</strong></td>
-			<td data-label="Persistence"><strong>Yes</strong></td>
-			<td data-label="Queries"><strong>Key lookup, fold</strong></td>
+		<tr role="row">
+			<th scope="row" role="rowheader">DETS (slate)</th>
+			<td role="cell" data-label="Setup"><strong>Included in OTP; add slate for Gleam</strong></td>
+			<td role="cell" data-label="Persistence"><strong>Yes</strong></td>
+			<td role="cell" data-label="Queries"><strong>Key lookup, fold</strong></td>
 		</tr>
-		<tr>
-			<td>SQLite</td>
-			<td data-label="Setup">Embedded database library</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">Full SQL</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">SQLite</th>
+			<td role="cell" data-label="Setup">Embedded database library</td>
+			<td role="cell" data-label="Persistence">Yes</td>
+			<td role="cell" data-label="Queries">Full SQL</td>
 		</tr>
-		<tr>
-			<td>Postgres</td>
-			<td data-label="Setup">Database server</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">Full SQL</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">Postgres</th>
+			<td role="cell" data-label="Setup">Database server</td>
+			<td role="cell" data-label="Persistence">Yes</td>
+			<td role="cell" data-label="Queries">Full SQL</td>
 		</tr>
-		<tr>
-			<td>Mnesia</td>
-			<td data-label="Setup">Included in OTP; configure a schema</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">Key lookup, query expressions</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">Mnesia</th>
+			<td role="cell" data-label="Setup">Included in OTP; configure a schema</td>
+			<td role="cell" data-label="Persistence">Yes</td>
+			<td role="cell" data-label="Queries">Key lookup, query expressions</td>
 		</tr>
 	</tbody>
 </table>
@@ -117,7 +118,7 @@ Use DETS when you need persistent key lookup without a separate database service
 
 ## Pick a table type
 
-The example above uses a set, because each user has one age. Other data has a different shape, so slate has three table types. They share a core API. Set and bag tables also provide `insert_new`, with different duplicate rules. Only set tables provide `update_counter`.
+The example uses a set because each user has one age. Choose a table type based on how many values you need per key and whether you need to keep duplicates.
 
 <CardGrid>
 	<LinkCard
