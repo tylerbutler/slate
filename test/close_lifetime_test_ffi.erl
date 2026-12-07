@@ -5,7 +5,8 @@
          registry_failure/0, registry_failure_fixture/0, track_worker/1,
          await_old_server_monitor/2, with_delayed_owner_exit/2,
          await_queued_fence/2, track_table/1, await_fence_completion/1,
-         registry_tracks/1]).
+         registry_tracks/1, coordination_failure/0, with_failed_service/4,
+         service_failure_fixture/2]).
 
 with_collision_paths(Callback) ->
     Prefix = "test_close_lifetime_" ++
@@ -200,11 +201,18 @@ reserved(Path) ->
     slate_dets_lifetime:find(slate_dets_ffi:canonicalize_path(Path)) =/= error.
 
 registry_failure() ->
+    service_failure_vm("registry_failure_fixture()").
+
+coordination_failure() ->
+    service_failure_vm("service_failure_fixture(false, false)"),
+    service_failure_vm("service_failure_fixture(false, true)").
+
+service_failure_vm(Fixture) ->
     %% Exercise this launch with a broken erl first on PATH, just like the
     %% existing exclusive VM fixture. Its scope always restores the environment.
     exclusive_vm_test_ffi:with_poisoned_path(fun() ->
         Args = ["+S", "2", "+A", "1", "-noshell", "-pa"] ++ code:get_path() ++
-            ["-eval", "close_lifetime_test_ffi:registry_failure_fixture(), halt()."],
+            ["-eval", "close_lifetime_test_ffi:" ++ Fixture ++ ", halt()."],
         Port = open_port({spawn_executable, exclusive_vm_test_ffi:erl_executable()},
                          [binary, exit_status, stderr_to_stdout, {args, Args}]),
         try await_vm(Port, <<>>)
@@ -224,26 +232,84 @@ await_vm(Port, Output) ->
     end.
 
 registry_failure_fixture() ->
+    service_failure_fixture(true, false).
+
+service_failure_fixture(Lifetime, Queued) ->
     %% Bound even an unexpectedly stuck child; never poison the root test VM.
     spawn(fun() -> timer:sleep(10000), erlang:halt(99) end),
     Path = list_to_binary("test_registry_failure_" ++ os:getpid() ++ ".dets"),
     try
-        {ok, Table} = slate_dets_ffi:open_set(Path, no_repair),
-        {ok, nil} = slate_dets_ffi:insert(Table, {base, 1}),
-        Registry = whereis(slate_dets_lifetime),
-        Monitor = monitor(process, Registry),
-        exit(Registry, kill),
-        receive {'DOWN', Monitor, process, Registry, killed} -> ok end,
-        {error, {unexpected_error, _}} = slate_dets_ffi:open_set(Path, no_repair),
-        {error, {unexpected_error, _}} =
-            slate_dets_ffi:open_set(<<"test_registry_must_not_create.dets">>, no_repair),
-        false = filelib:is_file("test_registry_must_not_create.dets"),
-        {ok, {base, 1}} = slate_dets_ffi:lookup(Table, base),
-        {ok, nil} = slate_dets_ffi:close(Table),
-        undefined = whereis(slate_dets_lifetime),
+        nil = close_lifetime_test:service_failure_fixture(Path, Lifetime, Queued),
         io:format("registry_fail_closed_ok~n")
     after
         _ = file:delete(Path)
+    end.
+
+with_failed_service({set, Table, _, _}, Lifetime, Queued, Close) ->
+    Service = case Lifetime of
+        true -> slate_dets_lifetime;
+        false -> slate_dets_coordination
+    end,
+    Server = whereis(Service),
+    true = is_pid(Server),
+    Path = dets:info(slate_dets_ffi:table_name(Table), filename),
+    Resource = {mutation, slate_dets_ffi:table_name(Table)},
+    case Queued of
+        false ->
+            kill_service(Server),
+            assert_service_failed(Service, Server, Table, Path),
+            nil = Close();
+        true ->
+            %% Keep the native opener in this process. Kill admission only
+            %% after its close holds the path gate and queues for mutation.
+            Parent = self(),
+            {Worker, Ref} = spawn_monitor(fun() ->
+                slate_dets_coordination:with(Resource, fun() ->
+                    Parent ! {holding_mutation, self()},
+                    table_name_race_test_ffi:await_coordination(Parent),
+                    #{requests := Requests} = sys:get_state(Service),
+                    true = lists:any(fun
+                        ({QueuedResource, {Pid, _}}) ->
+                            QueuedResource =:= Resource andalso Pid =:= Parent
+                    end, maps:values(Requests)),
+                    kill_service(Server)
+                end)
+            end),
+            try
+                receive {holding_mutation, Worker} -> ok
+                after 5000 -> error(mutation_holder_timeout)
+                end,
+                nil = Close(),
+                receive {'DOWN', Ref, process, Worker, normal} -> ok
+                after 5000 -> error(service_killer_timeout)
+                end
+            after
+                exit(Worker, kill),
+                demonitor(Ref, [flush])
+            end
+    end,
+    assert_service_failed(Service, Server, Table, Path),
+    nil.
+
+kill_service(Server) ->
+    Ref = monitor(process, Server),
+    exit(Server, kill),
+    receive {'DOWN', Ref, process, Server, killed} -> ok
+    after 5000 -> error(service_did_not_stop)
+    end.
+
+assert_service_failed(Service, Server, Table, Path) ->
+    %% Cleanup must never clear the VM-lifetime marker or create a new service.
+    Server = persistent_term:get(Service),
+    undefined = whereis(Service),
+    {error, {unexpected_error, _}} = slate_dets_ffi:open_set(Path, no_repair),
+    {error, {unexpected_error, _}} =
+        slate_dets_ffi:open_set(<<"test_registry_must_not_create.dets">>, no_repair),
+    false = filelib:is_file("test_registry_must_not_create.dets"),
+    case Service of
+        slate_dets_coordination ->
+            {error, {unexpected_error, _}} = slate_dets_ffi:insert(Table, {base, 99});
+        slate_dets_lifetime -> ok
     end.
 
 await(Check) ->
