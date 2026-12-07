@@ -1,7 +1,104 @@
 -module(slate_exclusive_table_ffi).
 -export([table_filename/1, table_pid/1, still_open/2, lock_error_detail/1,
          exit_detail/1, log_guardian_stopped/2, log_owner_cleanup/3,
-         log_undelivered/3, log_exception_cleanup/3]).
+         log_undelivered/3, log_exception_cleanup/3, capture_path/1,
+         capture_volume_path/2]).
+
+%% Capture the invocation directory, not the native lock's canonical identity.
+%% filepath requires Unicode and has no cwd capture API. filename:absname/2
+%% normalizes separators/dot components and loses UNC roots for root-relative
+%% input, so Windows volume anchoring below uses explicit binary segments.
+%% Never decode or normalize the supplied binary: link/../file must still walk
+%% the link before walking its parent. Native acquisition validates the target.
+capture_path(Path) when is_binary(Path) ->
+    case filename:pathtype(Path) of
+        absolute -> {ok, Path};
+        Type ->
+            case file:get_cwd() of
+                {ok, Cwd} -> capture_relative(Type, Path, cwd_binary(Cwd));
+                {error, Reason} -> cwd_error(Path, Reason)
+            end
+    end.
+
+capture_relative(relative, Path, Cwd) ->
+    {ok, anchor(Cwd, Path, element(1, os:type()) =:= win32)};
+capture_relative(volumerelative, Path, Cwd) ->
+    capture_volume_path(Path, Cwd).
+
+%% Internal Erlang interface, not a public Gleam API. The caller has classified
+%% Path as Windows volume-relative. Root parsing is independent of os:type(),
+%% allowing the same production branch to be exercised on every test host.
+%% Unsupported device namespaces fail closed; the input suffix is never parsed.
+capture_volume_path(Path, Cwd) when is_binary(Path), is_binary(Cwd) ->
+    case windows_root(Cwd) of
+        {ok, Root} -> capture_volume_relative(Path, Cwd, Root);
+        error -> cwd_error(Path, {unsupported_windows_cwd, Cwd})
+    end.
+
+capture_volume_relative(<<Drive, $:, Rest/binary>> = Path, Cwd, _Root)
+  when (Drive >= $A andalso Drive =< $Z) orelse
+       (Drive >= $a andalso Drive =< $z) ->
+    %% A drive-relative name uses that drive's cwd, not necessarily the VM's
+    %% current drive. Reuse the captured cwd on the same drive. Unlike OTP's
+    %% absname fallback, a failed drive cwd lookup is an explicit OS failure.
+    case Cwd of
+        <<Current, $:, _/binary>> when (Current bor 32) =:= (Drive bor 32) ->
+            {ok, anchor(Cwd, Rest, true)};
+        _ ->
+            case file:get_cwd([Drive, $:]) of
+                {ok, DriveCwd} ->
+                    Binary = cwd_binary(DriveCwd),
+                    case windows_root(Binary) of
+                        {ok, _} -> {ok, anchor(Binary, Rest, true)};
+                        error -> cwd_error(Path, {unsupported_windows_cwd, Binary})
+                    end;
+                {error, Reason} -> cwd_error(Path, Reason)
+            end
+    end;
+capture_volume_relative(<<Sep, Suffix/binary>>, _Cwd, Root)
+  when Sep =:= $/; Sep =:= $\\ ->
+    {ok, <<Root/binary, Suffix/binary>>}.
+
+windows_root(Cwd) ->
+    %% Normalize only the captured prefix for root recognition, never Path.
+    Normal = binary:replace(Cwd, <<"\\">>, <<"/">>, [global]),
+    case Normal of
+        <<"//?/", _/binary>> -> error;
+        <<"//./", _/binary>> -> error;
+        <<"/??/", _/binary>> -> error;
+        <<"//??/", _/binary>> -> error;
+        <<Drive, $:, $/, _/binary>>
+          when (Drive >= $A andalso Drive =< $Z) orelse
+               (Drive >= $a andalso Drive =< $z) ->
+            {ok, <<Drive, $:, $/>>};
+        <<"//", Rest/binary>> ->
+            case binary:split(Rest, <<"/">>, [global]) of
+                [Server, Share | _] when Server =/= <<>>, Share =/= <<>>,
+                                         Server =/= <<".">>, Server =/= <<"..">>,
+                                         Share =/= <<".">>, Share =/= <<"..">> ->
+                    {ok, <<"//", Server/binary, $/, Share/binary, $/>>};
+                _ -> error
+            end;
+        _ -> error
+    end.
+
+anchor(Cwd, Path, Windows) ->
+    case binary:last(Cwd) of
+        $/ -> <<Cwd/binary, Path/binary>>;
+        $\\ when Windows =:= true -> <<Cwd/binary, Path/binary>>;
+        _ -> <<Cwd/binary, $/, Path/binary>>
+    end.
+
+cwd_binary(Cwd) when is_binary(Cwd) -> Cwd;
+cwd_binary(Cwd) ->
+    %% Match OTP's filename encoding for the prefix only, including +fnu/+fnl.
+    case unicode:characters_to_binary(Cwd, unicode, file:native_name_encoding()) of
+        Binary when is_binary(Binary) -> Binary;
+        Other -> error({exclusive_cwd_encoding_invalid, Other})
+    end.
+
+cwd_error(Path, Reason) ->
+    {error, {os_failure, {file_error_context, {some, Path}, detail(Reason)}}}.
 
 %% DETS has no typed Gleam inspection API. Keep filename encoding and tagged
 %% handle inspection at this boundary; ownership and ordering live in Gleam.
