@@ -1,7 +1,11 @@
 import file_error_test_helper
 import gleam/dynamic/decode
+import gleam/list
 import gleam/option.{None}
+import gleam/result
 import slate
+import slate/bag
+import slate/duplicate_bag
 import slate/set
 import test_helper
 
@@ -10,6 +14,61 @@ fn write_garbage(path: String) -> Result(Nil, Nil)
 
 @external(erlang, "corruption_test_ffi", "corrupt_byte")
 fn corrupt_byte(path: String, position: Int) -> Result(Nil, Nil)
+
+@external(erlang, "file_error_test_ffi", "unmatched_errors")
+fn unmatched_errors() -> List(#(slate.DetsError, String))
+
+@external(erlang, "file_error_test_ffi", "exclusive_nul_open_errors")
+fn exclusive_nul_open_errors() -> List(slate.DetsError)
+
+@external(erlang, "unicode_filename_test_ffi", "info_path_cases")
+fn info_path_cases() -> List(
+  #(Result(String, slate.DetsError), Result(String, slate.DetsError)),
+)
+
+pub fn unmatched_error_tuples_retain_context_test() -> Nil {
+  unmatched_errors()
+  |> list.each(fn(test_case) {
+    let #(error, expected) = test_case
+    let assert slate.UnexpectedError(detail) = error
+    assert detail == expected
+  })
+}
+
+pub fn exclusive_open_nul_path_returns_unexpected_error_test() -> Nil {
+  exclusive_nul_open_errors()
+  |> list.each(fn(error) {
+    assert error == slate.UnexpectedError("badarg")
+  })
+}
+
+pub fn info_path_checks_both_handle_representations_test() -> Nil {
+  info_path_cases()
+  |> list.each(fn(test_case) {
+    let #(actual, expected) = test_case
+    assert actual == expected
+  })
+}
+
+pub fn open_nul_path_returns_unexpected_error_test() -> Nil {
+  let path = "bad\u{0}path.dets"
+  [
+    set.open(path, key_decoder: decode.string, value_decoder: decode.int)
+      |> result.map(fn(_) { Nil }),
+    bag.open(path, key_decoder: decode.string, value_decoder: decode.int)
+      |> result.map(fn(_) { Nil }),
+    duplicate_bag.open(
+      path,
+      key_decoder: decode.string,
+      value_decoder: decode.int,
+    )
+      |> result.map(fn(_) { Nil }),
+  ]
+  |> list.each(fn(opened) {
+    let assert Error(slate.UnexpectedError(detail)) = opened
+    assert detail == "badarg"
+  })
+}
 
 pub fn error_code_and_message_helpers_test() -> Nil {
   let context = slate.FileErrorContext(path: None, reason: "diagnostic")
