@@ -80,11 +80,17 @@ do_open(Path, Type, Repair, Access, Unicode) ->
             {ok, Name} ->
                 Reference = case Unicode of true -> {slate_exclusive, Name}; false -> Name end,
                 {ok, Reference};
-            {error, OpenReason} -> {error, translate_encoded_error(Unicode, OpenReason)}
+            {error, OpenReason} -> {error, translate_open_error(Unicode, OpenReason)}
         end
     catch
-        _:CatchReason -> {error, translate_encoded_error(Unicode, CatchReason)}
+        _:CatchReason -> {error, translate_open_error(Unicode, CatchReason)}
     end.
+
+%% Opening has no existing table handle: badarg is an invalid open argument,
+%% not evidence that a previously opened table has disappeared.
+translate_open_error(_Unicode, badarg) -> unexpected_error(badarg);
+translate_open_error(Unicode, {error, Reason}) -> translate_open_error(Unicode, Reason);
+translate_open_error(Unicode, Reason) -> translate_encoded_error(Unicode, Reason).
 
 open_table(_CanonicalPath, _Options, Attempts) when Attempts >= ?TABLE_NAME_POOL_SIZE ->
     erlang:error(no_available_table_name);
@@ -283,11 +289,15 @@ mutate(Name, Work) ->
     end.
 
 close(Name) ->
-    %% The outer path acquisition can fail before reaching the mutation gate.
-    try close_coordinated(Name)
+    close_coordinated(Name).
+
+close_gate(Resource, Work) ->
+    try coordinated(Resource, Work)
     catch
-        error:{slate_dets_coordination_unavailable, _} = Reason ->
-            {error, translate_table_error(Name, Reason)}
+        %% Service loss permanently blocks new opens/writes, but must not
+        %% strand existing DETS owners. Run cleanup in this caller, without
+        %% restarting admission or releasing any lifetime reservation early.
+        error:{slate_dets_coordination_unavailable, _} -> Work()
     end.
 
 close_coordinated(Name) ->
@@ -296,9 +306,11 @@ close_coordinated(Name) ->
     Path = try slate_dets_lifetime:path(table_name(Name))
            catch error:{slate_dets_lifetime_unavailable, _} -> error
            end,
-    Work = fun() -> mutate(Name, fun() -> close_lifetime(Name) end) end,
+    Work = fun() ->
+        close_gate({mutation, table_name(Name)}, fun() -> close_lifetime(Name) end)
+    end,
     case Path of
-        {ok, CanonicalPath} -> coordinated({open, CanonicalPath}, Work);
+        {ok, CanonicalPath} -> close_gate({open, CanonicalPath}, Work);
         %% A lost registry prevents ALL new opens, but must not prevent cleanup.
         error -> Work()
     end.
@@ -514,20 +526,13 @@ info_size(Name) ->
 info_file_size(Name) ->
     info_integer(Name, file_size).
 
-info_path({slate_exclusive, Name}) ->
-    try dets:info(Name, filename) of
-        undefined -> {error, table_does_not_exist};
-        Path -> filename_to_utf8(Path)
-    catch
-        error:Reason -> {error, translate_encoded_error(true, Reason)}
-    end;
 info_path(Name) ->
-    try dets:info(Name, filename) of
+    try dets:info(table_name(Name), filename) of
         undefined -> {error, table_does_not_exist};
         Path when is_list(Path); is_binary(Path) -> filename_to_utf8(Path);
         Other -> {error, unexpected_error({dets_info, filename, Other})}
     catch
-        error:Reason -> {error, translate_error(Reason)}
+        error:Reason -> {error, translate_table_error(Name, Reason)}
     end.
 
 info_integer(Name, Item) ->
@@ -661,7 +666,8 @@ translate_error({slate_dets_lifetime_unavailable, _Reason} = Error) ->
 translate_error({slate_dets_coordination_unavailable, _Reason} = Error) ->
     unexpected_error(Error);
 translate_error({error, Reason}) -> translate_error(Reason);
-translate_error({Reason, _Context}) -> translate_error(Reason);
+%% Preserve the known OTP file-error envelope, not arbitrary two-tuples.
+translate_error({{file_error, _, _} = Reason, _Context}) -> translate_error(Reason);
 translate_error(Reason) ->
     unexpected_error(Reason).
 

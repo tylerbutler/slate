@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Invalid opens and unexpected errors keep their classifications and details.
+
+Invalid open arguments now return UnexpectedError instead of TableDoesNotExist. Unrecognized error tuples retain their full context, and filename queries use the same return checks for standard and exclusive table handles."""

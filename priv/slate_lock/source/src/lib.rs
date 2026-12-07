@@ -115,15 +115,31 @@ fn file_information(
 }
 
 fn validate_data(path: &Path) -> Result<(), LockError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags = rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::CLOEXEC
+            | rustix::fs::OFlags::NONBLOCK;
+        options.custom_flags(flags.bits() as i32);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    match options.open(path) {
+        Ok(file) => {
+            let metadata = file.metadata().map_err(|error| os_failure(path, error))?;
             if unsafe_file(&metadata) {
                 return Err(LockError::UnsafeAlias(
                     path.to_owned(),
                     "data_is_not_regular".into(),
                 ));
             }
-            let file = File::open(path).map_err(|error| os_failure(path, error))?;
             if link_count(&file).map_err(|error| os_failure(path, error))? != 1 {
                 return Err(LockError::UnsafeAlias(
                     path.to_owned(),
@@ -133,7 +149,17 @@ fn validate_data(path: &Path) -> Result<(), LockError> {
             validate_file_location(path, &file, "data_file_mount")?;
             Ok(())
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // A dangling symlink is not a missing data file.
+            match fs::symlink_metadata(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(os_failure(path, error)),
+                Ok(_) => Err(LockError::UnsafeAlias(
+                    path.to_owned(),
+                    "data_changed".into(),
+                )),
+            }
+        }
         Err(error) => Err(os_failure(path, error)),
     }
 }
@@ -240,6 +266,8 @@ fn supported_filesystem(parent: &Path) -> Result<bool, LockError> {
 
 #[cfg(target_os = "linux")]
 fn qualified_linux_filesystem(status: &rustix::fs::StatFs) -> bool {
+    // Qualify only ext-family (EXT*_SUPER_MAGIC) and tmpfs (TMPFS_MAGIC).
+    // XFS and btrfs remain excluded until their locking behavior is qualified.
     status.f_type == 0xef53 || status.f_type == 0x01021994
 }
 
@@ -338,8 +366,17 @@ fn open_sidecar(path: &Path) -> Result<File, LockError> {
     let file = options
         .open(path)
         .map_err(|error| os_failure(path, error))?;
+    validate_sidecar(path, &file)?;
+    Ok(file)
+}
+
+fn validate_sidecar(path: &Path, file: &File) -> Result<(), LockError> {
     let named = fs::symlink_metadata(path).map_err(|error| os_failure(path, error))?;
-    if unsafe_file(&named) || link_count(&file).map_err(|error| os_failure(path, error))? != 1 {
+    let opened = file.metadata().map_err(|error| os_failure(path, error))?;
+    if unsafe_file(&named)
+        || unsafe_file(&opened)
+        || link_count(file).map_err(|error| os_failure(path, error))? != 1
+    {
         return Err(LockError::UnsafeAlias(
             path.to_owned(),
             "unsafe_sidecar".into(),
@@ -348,7 +385,12 @@ fn open_sidecar(path: &Path) -> Result<File, LockError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let opened = file.metadata().map_err(|error| os_failure(path, error))?;
+        if opened.uid() != rustix::process::geteuid().as_raw() {
+            return Err(LockError::UnsafeAlias(
+                path.to_owned(),
+                "sidecar_owner".into(),
+            ));
+        }
         if opened.dev() != named.dev() || opened.ino() != named.ino() {
             return Err(LockError::UnsafeAlias(
                 path.to_owned(),
@@ -357,9 +399,9 @@ fn open_sidecar(path: &Path) -> Result<File, LockError> {
         }
     }
     #[cfg(windows)]
-    validate_sidecar_identity(path, &file)?;
-    validate_file_location(path, &file, "sidecar_file_mount")?;
-    Ok(file)
+    validate_sidecar_identity(path, file)?;
+    validate_file_location(path, file, "sidecar_file_mount")?;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -428,6 +470,7 @@ fn acquire(path: String) -> Result<(ResourceArc<LockToken>, String), LockError> 
         Err(TryLockError::WouldBlock) => return Err(LockError::Busy),
         Err(TryLockError::Error(error)) => return Err(os_failure(&sidecar, error)),
     }
+    validate_sidecar(&sidecar, &file)?;
     if canonical_path(original)? != canonical {
         return Err(LockError::UnsafeAlias(canonical, "path_changed".into()));
     }
@@ -620,6 +663,78 @@ mod tests {
         assert!(matches!(
             open_sidecar(&directory.0),
             Err(LockError::UnsafeAlias(_, _))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_replaced_sidecar_after_lock() {
+        let directory = Directory::new();
+        let path = directory.0.join("data.slate.lock");
+        let file = open_sidecar(&path).unwrap();
+        file.try_lock().unwrap();
+        let displaced = directory.0.join("displaced");
+        fs::rename(&path, &displaced).unwrap();
+        fs::write(&path, []).unwrap();
+        assert!(matches!(
+            validate_sidecar(&path, &file),
+            Err(LockError::UnsafeAlias(_, reason)) if reason == "sidecar_changed"
+        ));
+        file.unlock().unwrap();
+        open_sidecar(&path).unwrap().try_lock().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_fifo_data_without_waiting_for_a_writer() {
+        let directory = Directory::new();
+        let path = directory.0.join("data");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        assert!(matches!(
+            validate_data(&path),
+            Err(LockError::UnsafeAlias(_, reason)) if reason == "data_is_not_regular"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_data_symlinks_without_following_them() {
+        use std::os::unix::fs::symlink;
+        let directory = Directory::new();
+        let missing = directory.0.join("missing");
+        validate_data(&missing).unwrap();
+        let path = directory.0.join("data");
+        symlink(&missing, &path).unwrap();
+        assert!(validate_data(&path).is_err());
+        fs::write(&missing, []).unwrap();
+        assert!(validate_data(&path).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires root; run by Linux native CI in a private mount namespace"]
+    fn reject_sidecar_owned_by_another_user() {
+        assert!(rustix::process::geteuid().is_root());
+        let directory = Directory::new();
+        let path = directory.0.join("data.slate.lock");
+        let file = open_sidecar(&path).unwrap();
+        assert!(std::process::Command::new("chown")
+            .arg("1")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        assert!(matches!(
+            open_sidecar(&path),
+            Err(LockError::UnsafeAlias(_, reason)) if reason == "sidecar_owner"
+        ));
+        assert!(matches!(
+            validate_sidecar(&path, &file),
+            Err(LockError::UnsafeAlias(_, reason)) if reason == "sidecar_owner"
         ));
     }
 
