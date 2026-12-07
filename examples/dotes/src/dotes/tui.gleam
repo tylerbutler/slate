@@ -1,6 +1,7 @@
 import dotes/lifecycle
 import dotes/request
 import dotes/store.{type Note, type Revision, type Store}
+import dotes/terminal_text
 import gleam/erlang/process
 import gleam/int
 import gleam/list
@@ -580,7 +581,7 @@ fn view_list(model: Model) -> shore.Node(Message) {
           <> "#"
           <> int.to_string(id)
           <> "  "
-          <> note.title
+          <> terminal_text.escape(note.title)
           <> "  ("
           <> store.unix_seconds_to_rfc3339(note.created_at)
           <> ")"
@@ -632,10 +633,10 @@ fn view_detail(model: Model, id: Int) -> shore.Node(Message) {
 
       let note_details = [
         ui.table_kv(style.Px(56), [
-          ["Title", note.title],
-          ["Body", note.body],
+          ["Title", terminal_text.escape(note.title)],
+          ["Body", terminal_text.escape(note.body)],
           ["Created", store.unix_seconds_to_rfc3339(note.created_at)],
-          ["Tags", tags_string],
+          ["Tags", terminal_text.escape(tags_string)],
         ]),
       ]
 
@@ -658,7 +659,7 @@ fn view_detail(model: Model, id: Int) -> shore.Node(Message) {
               "  ["
               <> store.unix_seconds_to_rfc3339(revision.edited_at)
               <> "] "
-              <> revision.body,
+              <> terminal_text.escape(revision.body),
             )
           })
         ]
@@ -667,7 +668,7 @@ fn view_detail(model: Model, id: Int) -> shore.Node(Message) {
       let tag_row = [
         ui.hr(),
         ui.row([
-          ui.input("Tag", model.tag_input, style.Px(20), TagChanged),
+          view_input("Tag", model.tag_input, style.Px(20), TagChanged, None),
           ui.button("t toggle", key.Char("t"), SubmitToggleTag(id)),
         ]),
       ]
@@ -694,14 +695,13 @@ fn view_detail(model: Model, id: Int) -> shore.Node(Message) {
 fn view_create(model: Model) -> shore.Node(Message) {
   ui.box(
     [
-      ui.input("Title", model.title_input, style.Px(50), TitleChanged),
-      ui.input_submit(
+      view_input("Title", model.title_input, style.Px(50), TitleChanged, None),
+      view_input(
         "Body",
         model.body_input,
         style.Px(50),
         BodyChanged,
-        SubmitCreate,
-        False,
+        Some(SubmitCreate),
       ),
       ui.hr(),
       ui.row([
@@ -724,14 +724,13 @@ fn view_edit(model: Model, id: Int) -> shore.Node(Message) {
 
   ui.box(
     [
-      ui.text("Title: " <> title_text),
-      ui.input_submit(
+      ui.text("Title: " <> terminal_text.escape(title_text)),
+      view_input(
         "Body",
         model.body_input,
         style.Px(50),
         BodyChanged,
-        SubmitEdit(id),
-        False,
+        Some(SubmitEdit(id)),
       ),
       ui.hr(),
       ui.row([
@@ -763,7 +762,7 @@ fn view_confirm_delete(model: Model, id: Int) -> shore.Node(Message) {
 
   ui.box(
     [
-      ui.text("Delete \"" <> note_title <> "\"?"),
+      ui.text("Delete \"" <> terminal_text.escape(note_title) <> "\"?"),
       ui.br(),
       ui.text("This will remove the note, its tags,"),
       ui.text("and all edit history."),
@@ -796,10 +795,38 @@ fn view_exit_hint() -> shore.Node(Message) {
   ui.text_styled("ctrl-x exit", Some(style.White), None)
 }
 
+fn view_input(
+  label: String,
+  value: String,
+  width: style.Size,
+  changed: fn(String) -> Message,
+  submit: Option(Message),
+) -> shore.Node(Message) {
+  let escaped = terminal_text.escape(value)
+  let hidden = escaped != value
+  // Shore edits its rendered input value. Keep raw drafts in a masked input
+  // and show an escaped preview, rather than saving escapes on the next edit.
+  let input = case submit {
+    None ->
+      case hidden {
+        True -> ui.input_hidden(label, value, width, changed)
+        False -> ui.input(label, value, width, changed)
+      }
+    Some(message) ->
+      ui.input_submit(label, value, width, changed, message, hidden)
+  }
+  case hidden {
+    True -> ui.col([input, ui.text(label <> ": " <> escaped)])
+    False -> input
+  }
+}
+
 fn view_status(model: Model) -> shore.Node(Message) {
   case model.status {
     NoStatus -> ui.text("")
-    Success(message) -> ui.text_styled(message, Some(style.Green), None)
-    Failure(message) -> ui.text_styled(message, Some(style.Red), None)
+    Success(message) ->
+      ui.text_styled(terminal_text.escape(message), Some(style.Green), None)
+    Failure(message) ->
+      ui.text_styled(terminal_text.escape(message), Some(style.Red), None)
   }
 }

@@ -252,6 +252,10 @@ pub fn cli_failures_exit_after_cleanup_and_successes_return_test() {
   helper.cli_outcomes(helper.directory())
 }
 
+pub fn cli_actual_output_escapes_controls_without_changing_storage_test() {
+  helper.cli_actual_output(helper.directory())
+}
+
 pub fn lifecycle_parent_exit_closes_application_and_store_test() {
   let path = helper.directory()
   let ready = process.new_subject()

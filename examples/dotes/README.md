@@ -31,6 +31,12 @@ gleam run -m dotes/tui
 Navigate with arrow keys, press `n` to create notes, `Enter` to view details,
 `e` to edit, `d` to delete, and `Ctrl+X` to exit.
 
+The CLI and TUI show control characters in titles, bodies, history, and tags
+as visible escapes such as `\x1b`. They keep newlines, tabs, and normal Unicode
+unchanged. Stored text does not change. In TUI forms, a field with control
+characters shows masked input and an escaped preview. You can edit and save
+the original text without converting it to escape strings.
+
 ### Web App
 
 Launch the web interface:
