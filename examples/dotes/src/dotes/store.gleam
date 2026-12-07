@@ -22,6 +22,28 @@ pub type Note {
   Note(title: String, body: String, created_at: Int)
 }
 
+/// Readable notes and the decode failures from the same traversal.
+pub type NoteListing {
+  NoteListing(
+    notes: List(#(Int, Note)),
+    decode_errors: List(List(decode.DecodeError)),
+  )
+}
+
+/// Safe display text for a partial listing, without stored values or paths.
+pub fn listing_warning(listing: NoteListing) -> Option(String) {
+  case listing.decode_errors {
+    [] -> None
+    errors ->
+      Some(
+        "Malformed note records: "
+        <> int.to_string(list.length(errors))
+        <> ". These records could not be decoded. "
+        <> "Use dotes delete <id> to remove a malformed note with a known ID.",
+      )
+  }
+}
+
 /// A historical revision of a note's body.
 /// `edited_at` records the archive time in Unix seconds. Edits within the same
 /// second can share a timestamp, so it cannot establish their edit order.
@@ -456,18 +478,28 @@ pub fn get_detail(store: Store, id: Int) -> Result(Detail, Error) {
   Ok(Detail(note:, tags:, history:))
 }
 
-/// List all notes as (id, note) pairs, sorted by ID.
-pub fn list_notes(store: Store) -> Result(List(#(Int, Note)), Error) {
+/// List readable notes sorted by ID, with each malformed record's decode errors.
+/// A storage traversal failure remains an error, not a partial listing.
+pub fn list_notes(store: Store) -> Result(NoteListing, Error) {
   use store <- call(store)
-  use notes <- result.try(
-    set.fold(store.notes, [], fn(acc, id, note) { [#(id, note), ..acc] }),
+  use listing <- result.try(
+    set.fold_results(store.notes, NoteListing([], []), fn(acc, entry) {
+      case entry {
+        Ok(note) -> NoteListing(..acc, notes: [note, ..acc.notes])
+        Error(errors) ->
+          NoteListing(..acc, decode_errors: [errors, ..acc.decode_errors])
+      }
+    }),
   )
   Ok(
-    list.sort(notes, by: fn(a, b) {
-      let #(id_a, _) = a
-      let #(id_b, _) = b
-      int.compare(id_a, id_b)
-    }),
+    NoteListing(
+      ..listing,
+      notes: list.sort(listing.notes, by: fn(a, b) {
+        let #(id_a, _) = a
+        let #(id_b, _) = b
+        int.compare(id_a, id_b)
+      }),
+    ),
   )
 }
 
@@ -511,12 +543,14 @@ pub fn toggle_tag(
   }
 }
 
-/// Delete a note and all its associated tags and history.
+/// Delete tags and history before the note, even if its body cannot be decoded.
 pub fn delete_note(store: Store, id: Int) -> Result(Nil, Error) {
   use store <- call(store)
-  // DETS delete_key is a no-op when the key is absent, so lookup first to
-  // return NotFound for a missing note rather than reporting success.
-  use _ <- result.try(set.lookup(store.notes, key: id))
+  use exists <- result.try(set.member(store.notes, key: id))
+  use _ <- result.try(case exists {
+    True -> Ok(Nil)
+    False -> Error(slate.NotFound)
+  })
   use _ <- result.try(bag.delete_key(store.tags, id))
   use _ <- result.try(duplicate_bag.delete_key(store.history, id))
   set.delete_key(store.notes, id)

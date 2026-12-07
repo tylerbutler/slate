@@ -6,7 +6,8 @@
 %% Borrow the store; return the observed fixture title ("one" in with_store).
 %% Raw wire assertions are deliberately Erlang, as requested for this helper.
 guarded_requests(Store) ->
-    {ok, [{_, {note, Title, _, _}}]} = 'dotes@store':list_notes(Store),
+    {ok, {note_listing, [{_, {note, Title, _, _}}], []}} =
+        'dotes@store':list_notes(Store),
     true = is_binary(Title) andalso byte_size(Title) > 0,
     Parent = self(),
     Reference = make_ref(),
