@@ -1,12 +1,109 @@
 import dotes/lifecycle
 import dotes/store
+import gleam/dynamic
+import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
 import gleam/string
 import simplifile
 import slate
+import slate/duplicate_bag
 import slate/exclusive
+import slate/set
 import store_test_helper as helper
+
+pub fn record_decoders_accept_legitimate_records_test() {
+  use client, _path <- helper.with_store
+  let assert Ok(1) = store.create_note(client, "title", "original")
+  let assert Ok(original) = store.get_note(client, 1)
+  assert original.title == "title"
+  assert original.body == "original"
+  let assert Ok(Nil) = store.update_note(client, 1, "edited")
+  let assert Ok(edited) = store.get_note(client, 1)
+  assert edited == store.Note("title", "edited", original.created_at)
+  let assert Ok([revision]) = store.get_history(client, 1)
+  assert revision.body == "original"
+  assert revision.edited_at >= original.created_at
+}
+
+pub fn note_decoder_rejects_wrong_tag_and_arity_test() {
+  let fields = [dynamic.string("title"), dynamic.string("body"), dynamic.int(1)]
+  let tag = atom.to_dynamic(atom.create("note"))
+  let wrong_tag = atom.to_dynamic(atom.create("other"))
+  let malformed = [
+    dynamic.array([wrong_tag, ..fields]),
+    dynamic.array([dynamic.string("note"), ..fields]),
+    dynamic.array([tag, ..list.take(fields, 2)]),
+    dynamic.array([tag, ..list.append(fields, [dynamic.int(2)])]),
+    dynamic.list([tag, ..fields]),
+    dynamic.properties([
+      #(dynamic.int(0), tag),
+      #(dynamic.int(1), dynamic.string("title")),
+      #(dynamic.int(2), dynamic.string("body")),
+      #(dynamic.int(3), dynamic.int(1)),
+    ]),
+  ]
+  use client <- with_stored_records(malformed, [])
+  list.index_fold(malformed, Nil, fn(_, _, index) {
+    let assert Error(store.Storage(slate.DecodeErrors([_, ..]))) =
+      store.get_note(client, index + 1)
+    Nil
+  })
+}
+
+pub fn revision_decoder_rejects_wrong_tag_and_arity_test() {
+  let fields = [dynamic.string("body"), dynamic.int(1)]
+  let tag = atom.to_dynamic(atom.create("revision"))
+  let wrong_tag = atom.to_dynamic(atom.create("other"))
+  let malformed = [
+    dynamic.array([wrong_tag, ..fields]),
+    dynamic.array([dynamic.string("revision"), ..fields]),
+    dynamic.array([tag, ..list.take(fields, 1)]),
+    dynamic.array([tag, ..list.append(fields, [dynamic.int(2)])]),
+    dynamic.list([tag, ..fields]),
+    dynamic.properties([
+      #(dynamic.int(0), tag),
+      #(dynamic.int(1), dynamic.string("body")),
+      #(dynamic.int(2), dynamic.int(1)),
+    ]),
+  ]
+  use client <- with_stored_records([], malformed)
+  list.index_fold(malformed, Nil, fn(_, _, index) {
+    let assert Error(store.Storage(slate.DecodeErrors([_, ..]))) =
+      store.get_history(client, index + 1)
+    Nil
+  })
+}
+
+fn with_stored_records(
+  notes: List(dynamic.Dynamic),
+  revisions: List(dynamic.Dynamic),
+  run: fn(store.Store) -> Nil,
+) -> Nil {
+  let path = helper.directory()
+  let assert Ok(Nil) = simplifile.create_directory_all(path)
+  let assert Ok(notes_table) =
+    set.open(path <> "/notes.dets", decode.int, decode.dynamic)
+  list.index_fold(notes, Nil, fn(_, value, index) {
+    let assert Ok(Nil) = set.insert(notes_table, index + 1, value)
+    Nil
+  })
+  let assert Ok(Nil) = set.close(notes_table)
+  let assert Ok(history_table) =
+    duplicate_bag.open(path <> "/history.dets", decode.int, decode.dynamic)
+  list.index_fold(revisions, Nil, fn(_, value, index) {
+    let assert Ok(Nil) = duplicate_bag.insert(history_table, index + 1, value)
+    Nil
+  })
+  let assert Ok(Nil) = duplicate_bag.close(history_table)
+  let assert Ok(client) = store.open_in(path)
+  run(client)
+  let assert Ok(Nil) = store.close(client)
+  helper.assert_no_protocol_leaks()
+  let assert Ok(Nil) = simplifile.delete(path)
+  Nil
+}
 
 pub fn contention_and_reacquisition_test() {
   helper.contention(helper.directory())

@@ -772,6 +772,7 @@ fn view_confirm_delete(model: Model, id: Int) -> shore.Node(Message) {
         ui.button("n cancel", key.Char("n"), CancelDelete),
       ]),
       view_exit_hint(),
+      view_status(model),
       ui.keybind(key.Esc, CancelDelete),
     ],
     Some("delete note #" <> int.to_string(id)),
