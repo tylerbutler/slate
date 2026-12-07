@@ -97,8 +97,10 @@ pub fn open_with(
 
 /// Open a DETS bag table with repair and access mode options.
 ///
-/// Use `ReadOnly` to open a table for reading only. Write operations
-/// on a read-only table will return `Error(AccessDenied(context))`.
+/// Use `ReadOnly` to open a table for reading only. Attempts to write
+/// return `Error(AccessDenied(context))`. The `insert_new` duplicate check
+/// takes precedence: an existing exact key-value pair returns
+/// `Error(KeyAlreadyPresent)` without attempting a write.
 ///
 /// ```gleam
 /// import gleam/dynamic/decode
@@ -121,9 +123,14 @@ pub fn open_with_access(
   |> result.map(fn(reference) { Bag(reference:, key_decoder:, value_decoder:) })
 }
 
-/// Close the table, flushing all pending writes to disk.
+/// Release this opener's reference to the table.
 ///
-/// The table handle must not be used after closing.
+/// The final close flushes all pending writes to disk. If another opener
+/// remains, a successful close does not guarantee a flush. Call `sync` and
+/// handle its result before closing if you need a flush before leaving
+/// your scope.
+///
+/// Do not use this table handle after closing.
 pub fn close(table: Bag(k, v)) -> Result(Nil, DetsError) {
   ffi_close(table.reference)
 }
@@ -132,7 +139,8 @@ pub fn close(table: Bag(k, v)) -> Result(Nil, DetsError) {
 ///
 /// By default, DETS saves the table after three minutes without table access.
 /// Call `sync` and handle its result when you need to write pending updates
-/// to disk before continuing.
+/// to disk before continuing. This also applies before `close` or before
+/// returning from a `with_table` callback if another opener remains.
 pub fn sync(table: Bag(k, v)) -> Result(Nil, DetsError) {
   ffi_sync(table.reference)
 }
@@ -149,6 +157,11 @@ pub fn sync(table: Bag(k, v)) -> Result(Nil, DetsError) {
 /// fails after a successful callback, returns the close error. If both fail,
 /// returns the callback error. If the callback raises, attempts close before
 /// re-raising the original exception.
+///
+/// Cleanup closes only this opener's reference. The final close flushes
+/// pending writes to disk. If another opener remains and you need a flush
+/// before leaving the callback, call `sync` and handle its result before
+/// returning.
 ///
 /// Keep the table handle within the callback; do not use it after cleanup.
 /// This cannot guarantee cleanup if the process is killed.
@@ -183,6 +196,7 @@ pub fn with_table(
 /// All clients, including readers, must participate. Ownership covers open,
 /// repair, the callback, and clean close. `wait` limits acquisition only.
 /// Keep the handle within the callback; do not reopen or manually close it.
+/// A nested same-file session contends for ownership.
 /// Callback errors do not roll back writes. Exceptions are re-raised after
 /// cleanup; cleanup failures are logged. Unconfirmed cleanup can retain
 /// ownership until VM exit.
@@ -190,6 +204,24 @@ pub fn with_table(
 /// Requires the native component and a qualified local filesystem. Symlinks
 /// are resolved; hard-linked data and unsafe sidecars are rejected. Data paths
 /// and persistent sidecars must remain stable while clients can run sessions.
+///
+/// `ReadOnly` still requires read and write permission on
+/// `<resolved-data-path>.slate.lock`, plus directory write permission to create
+/// that sidecar if absent. It limits writes to the DETS table, not the sidecar.
+///
+/// ```gleam
+/// import gleam/dynamic/decode
+/// import slate.{NoRepair, ReadOnly}
+/// import slate/bag
+/// import slate/exclusive
+///
+/// use table <- bag.with_exclusive_table(
+///   path: "data/tags.dets", repair: NoRepair, access: ReadOnly,
+///   wait: exclusive.WaitUpTo(1000),
+///   key_decoder: decode.string, value_decoder: decode.string,
+/// )
+/// bag.lookup(table, key: "color")
+/// ```
 pub fn with_exclusive_table(
   path path: String,
   repair repair: RepairPolicy,
@@ -220,15 +252,13 @@ fn ffi_open_exclusive(
 ///
 /// Returns `Ok([])` if the key does not exist. This differs from
 /// `set.lookup`, which returns `Error(NotFound)` for missing keys.
-/// Returns `Error(DecodeErrors(_))` if any stored value does not match the
-/// expected type.
+/// Returns `Error(DecodeErrors(_))` if any stored object is not an exact
+/// key-value pair or its key or value does not match the supplied decoders.
 pub fn lookup(from table: Bag(k, v), key key: k) -> Result(List(v), DetsError) {
   case ffi_lookup_all(table.reference, key) {
-    Ok(dynamic_values) ->
-      list.try_map(dynamic_values, fn(dynamic_value) {
-        decode.run(dynamic_value, table.value_decoder)
-        |> result.map_error(slate.DecodeErrors)
-      })
+    Ok(entries) ->
+      internal.decode_entries(entries, table.key_decoder, table.value_decoder)
+      |> result.map(fn(pairs) { list.map(pairs, fn(pair) { pair.1 }) })
     Error(error) -> Error(error)
   }
 }
@@ -364,6 +394,15 @@ pub fn insert_list(
 /// Returns `Error(KeyAlreadyPresent)` if the exact key-value pair is
 /// already in the table. Use `insert` when you do not need duplicate
 /// detection.
+///
+/// On a `ReadOnly` table, the duplicate check takes precedence over write
+/// access: an existing exact pair returns `Error(KeyAlreadyPresent)`.
+/// A new pair attempts a write and returns `Error(AccessDenied(context))`,
+/// even if its key exists with a different value.
+///
+/// Keys and values are compared exactly, including nested terms. Atoms such
+/// as `'_'` and `'$1'` are literal data, not match patterns. Integer and float
+/// values are distinct.
 ///
 /// Concurrent calls can both return `Ok(Nil)` for the same pair.
 /// The table still stores one copy. To ensure only one caller reports a new

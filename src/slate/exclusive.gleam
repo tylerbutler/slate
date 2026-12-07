@@ -2,6 +2,56 @@
 ////
 //// All clients of a shared file, including readers, must use exclusive
 //// sessions. Unlocked Slate APIs and raw DETS do not participate.
+////
+//// ```gleam
+//// import gleam/dynamic/decode
+//// import slate
+//// import slate/exclusive
+//// import slate/set
+////
+//// pub fn read_count() -> Result(Int, exclusive.SessionError) {
+////   use table <- set.with_exclusive_table(
+////     path: "counts.dets",
+////     repair: slate.NoRepair,
+////     access: slate.ReadOnly,
+////     wait: exclusive.WaitUpTo(1000),
+////     key_decoder: decode.string,
+////     value_decoder: decode.int,
+////   )
+////   set.lookup(table, key: "count")
+//// }
+//// ```
+////
+//// The data file must exist. Even with `ReadOnly`, the session needs read and
+//// write permission on its sidecar and directory write permission to create it.
+//// Keep the table handle inside the callback. Handle acquisition, storage,
+//// and cleanup errors separately:
+////
+//// ```gleam
+//// import gleam/io
+//// import slate
+//// import slate/exclusive
+////
+//// pub fn report(result: Result(Int, exclusive.SessionError)) -> Nil {
+////   case result {
+////     Ok(_) -> io.println("Read and cleanup succeeded.")
+////     Error(exclusive.AcquisitionFailed(error)) ->
+////       io.println(exclusive.error_message(exclusive.AcquisitionFailed(error)))
+////     Error(exclusive.SessionFailed(exclusive.OpenFailure(error)))
+////     | Error(exclusive.SessionFailed(exclusive.CallbackFailure(error))) ->
+////       io.println(slate.error_message(error))
+////     Error(exclusive.SessionFailed(exclusive.AcquisitionFailure(error))) ->
+////       io.println(exclusive.error_message(exclusive.AcquisitionFailed(error)))
+////     Error(exclusive.CleanupFailed(primary, failures)) ->
+////       io.println(exclusive.error_message(
+////         exclusive.CleanupFailed(primary, failures),
+////       ))
+////   }
+//// }
+//// ```
+////
+//// After `CleanupFailed`, stop using that file in the surviving VM. Ownership
+//// may remain until VM exit; do not delete the sidecar to clear it.
 
 import gleam/option.{type Option}
 import slate.{type DetsError, type FileErrorContext}
@@ -61,8 +111,13 @@ pub type CleanupFailure {
 /// preserves both primary and cleanup failures. After a callback exception,
 /// cleanup failures are logged and the original exception is re-raised.
 pub type SessionError {
+  /// Ownership acquisition failed before DETS opened or the callback ran.
   AcquisitionFailed(LockError)
+  /// Open, repair, or the callback failed, and cleanup succeeded.
   SessionFailed(SessionFailure)
+  /// Cleanup failed. `primary` retains an earlier failure when present;
+  /// `failures` lists close, release, or guardian failures. Ownership may remain
+  /// until VM exit. Stop using the file in the surviving VM.
   CleanupFailed(primary: Option(SessionFailure), failures: List(CleanupFailure))
 }
 

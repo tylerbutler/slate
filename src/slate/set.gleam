@@ -27,7 +27,7 @@ import slate/internal/exclusive_session
 
 /// Errors returned by `update_counter`.
 pub type UpdateCounterError {
-  /// `update_counter` requires the stored value to be an integer.
+  /// `update_counter` requires a key-value pair with an integer value.
   CounterValueNotInteger
   /// A shared DETS table error from the underlying operation.
   TableError(DetsError)
@@ -131,9 +131,14 @@ pub fn open_with_access(
   |> result.map(fn(reference) { Set(reference:, key_decoder:, value_decoder:) })
 }
 
-/// Close the table, flushing all pending writes to disk.
+/// Release this opener's reference to the table.
 ///
-/// The table handle must not be used after closing.
+/// The final close flushes all pending writes to disk. If another opener
+/// remains, a successful close does not guarantee a flush. Call `sync` and
+/// handle its result before closing if you need a flush before leaving
+/// your scope.
+///
+/// Do not use this table handle after closing.
 pub fn close(table: Set(k, v)) -> Result(Nil, DetsError) {
   ffi_close(table.reference)
 }
@@ -142,7 +147,8 @@ pub fn close(table: Set(k, v)) -> Result(Nil, DetsError) {
 ///
 /// By default, DETS saves the table after three minutes without table access.
 /// Call `sync` and handle its result when you need to write pending updates
-/// to disk before continuing.
+/// to disk before continuing. This also applies before `close` or before
+/// returning from a `with_table` callback if another opener remains.
 pub fn sync(table: Set(k, v)) -> Result(Nil, DetsError) {
   ffi_sync(table.reference)
 }
@@ -159,6 +165,11 @@ pub fn sync(table: Set(k, v)) -> Result(Nil, DetsError) {
 /// fails after a successful callback, returns the close error. If both fail,
 /// returns the callback error. If the callback raises, attempts close before
 /// re-raising the original exception.
+///
+/// Cleanup closes only this opener's reference. The final close flushes
+/// pending writes to disk. If another opener remains and you need a flush
+/// before leaving the callback, call `sync` and handle its result before
+/// returning.
 ///
 /// Keep the table handle within the callback; do not use it after cleanup.
 /// This cannot guarantee cleanup if the process is killed.
@@ -203,6 +214,24 @@ pub fn with_table(
 /// Requires the native lock component and a qualified local filesystem.
 /// Symlinks are resolved; hard-linked data files and unsafe sidecars are rejected.
 /// Do not replace data paths or sidecars while clients can start sessions.
+///
+/// `ReadOnly` still requires read and write permission on
+/// `<resolved-data-path>.slate.lock`, plus directory write permission to create
+/// that sidecar if absent. It limits writes to the DETS table, not the sidecar.
+///
+/// ```gleam
+/// import gleam/dynamic/decode
+/// import slate.{NoRepair, ReadOnly}
+/// import slate/exclusive
+/// import slate/set
+///
+/// use table <- set.with_exclusive_table(
+///   path: "data/cache.dets", repair: NoRepair, access: ReadOnly,
+///   wait: exclusive.WaitUpTo(1000),
+///   key_decoder: decode.string, value_decoder: decode.string,
+/// )
+/// set.lookup(table, key: "key")
+/// ```
 pub fn with_exclusive_table(
   path path: String,
   repair repair: RepairPolicy,
@@ -232,15 +261,19 @@ fn ffi_open_exclusive(
 /// Look up the value for a key.
 ///
 /// Returns `Error(NotFound)` if the key does not exist.
-/// Returns `Error(DecodeErrors(_))` if the stored value does not match the
-/// expected type.
+/// Returns `Error(DecodeErrors(_))` if the stored object is not an exact
+/// key-value pair or its key or value does not match the supplied decoders.
 ///
 /// For bag and duplicate bag tables, `lookup` returns `Ok([])` for missing
 /// keys instead of `Error(NotFound)`.
 pub fn lookup(from table: Set(k, v), key key: k) -> Result(v, DetsError) {
   case ffi_lookup(table.reference, key) {
-    Ok(dynamic_value) ->
-      decode.run(dynamic_value, table.value_decoder)
+    Ok(entry) ->
+      decode.run(
+        entry,
+        internal.tuple_decoder(table.key_decoder, table.value_decoder),
+      )
+      |> result.map(fn(pair) { pair.1 })
       |> result.map_error(slate.DecodeErrors)
     Error(error) -> Error(error)
   }
@@ -410,7 +443,8 @@ pub fn delete_all(from table: Set(k, v)) -> Result(Nil, DetsError) {
 /// new value after incrementing. The increment can be negative.
 ///
 /// Returns `Error(TableError(slate.NotFound))` if the key does not exist,
-/// `Error(CounterValueNotInteger)` if the stored value is not an integer,
+/// `Error(CounterValueNotInteger)` if the stored object is not an exact
+/// key-value pair with an integer value,
 /// or `Error(TableError(error))` for other DETS table failures.
 ///
 /// ```gleam

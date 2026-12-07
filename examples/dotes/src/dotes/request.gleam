@@ -22,3 +22,8 @@ pub fn navigate(id: Id) -> Id {
 pub fn revise(id: Id) -> Id {
   Id(..id, revision: id.revision + 1)
 }
+
+/// Check the request and screen visit without comparing the next draft.
+pub fn same_request(left: Id, right: Id) -> Bool {
+  left.sequence == right.sequence && left.screen == right.screen
+}

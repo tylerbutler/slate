@@ -11,15 +11,127 @@ import gleam/option.{Some}
 import gleam/string
 import lustre/effect
 import lustre/element
+import shore/key
 import simplifile
 import slate
 import slate/bag
 import slate/duplicate_bag
+import store_test_helper
 import terminal_render_test_helper
 import unitest
 
 pub fn main() -> Nil {
   unitest.main()
+}
+
+pub fn tui_delete_failure_status_render_test() -> Nil {
+  use store <- with_store
+  let #(initial, _) = tui.init(store)
+  let #(deleting, _) = tui.update(initial, tui.AskDelete(1))
+  let assert #(pending, [_delete]) =
+    tui.update(deleting, tui.ConfirmDeleteNote(1))
+  let raw = "Delete failed: \u{1b}\u{7}\u{7f}\u{85}"
+  let assert #(failed, []) =
+    tui.update(pending, tui.NoteDeleted(pending.request, Error(raw)))
+  assert failed.screen == tui.ConfirmDelete(1)
+  assert failed.status == tui.Failure(raw)
+  let #(rendered, cleanup) =
+    terminal_render_test_helper.try_render(failed, fn() { Nil })
+  let assert Ok(output) = rendered
+  assert terminal_render_test_helper.is_clean(cleanup)
+  assert string.contains(output, "Delete failed: \\x1b\\x07\\x7f\\x85")
+  assert !string.contains(output, raw)
+  assert !string.contains(output, "\u{7}")
+  assert !string.contains(output, "\u{7f}")
+  assert !string.contains(output, "\u{85}")
+  let assert #(retrying, [retry]) = tui.update(failed, tui.ConfirmDeleteNote(1))
+  let #(deleted, _) = tui.update(retrying, retry())
+  assert deleted.screen == tui.NoteList
+  assert deleted.status == tui.Success("Note deleted")
+}
+
+pub fn tui_terminal_controls_display_and_raw_drafts_test() -> Nil {
+  use client, _ <- store_test_helper.with_store
+  let raw = "\u{1b}]0;bad\u{7}\u{7f}\u{85} café"
+  let visible = "\\x1b]0;bad\\x07\\x7f\\x85 café"
+  let assert Ok(id) = store.create_note(client, raw, raw)
+  let assert Ok(Nil) = store.update_note(client, id, raw <> " body")
+  let assert Ok(True) = store.toggle_tag(client, id, raw)
+  let assert #(initial, [load]) = tui.init(client)
+  let #(loaded, _) = tui.update(initial, load())
+  let assert #(detail, [load_detail]) = tui.update(loaded, tui.GoToDetail(id))
+  let #(detail, _) = tui.update(detail, load_detail())
+  let #(editing, _) = tui.update(detail, tui.GoToEdit(id))
+  let #(tagging, _) = tui.update(detail, tui.TagChanged(raw))
+  let #(creating, _) = tui.update(loaded, tui.GoToCreate)
+  let #(creating, _) = tui.update(creating, tui.TitleChanged(raw))
+  let #(creating, _) = tui.update(creating, tui.BodyChanged(raw))
+  let #(deleting, _) = tui.update(detail, tui.AskDelete(id))
+  list.each(
+    [
+      loaded,
+      tui.Model(..loaded, selected_index: 1),
+      detail,
+      editing,
+      tagging,
+      creating,
+      deleting,
+      tui.Model(..detail, status: tui.Success(raw)),
+      tui.Model(..detail, status: tui.Failure(raw)),
+    ],
+    fn(model) {
+      let #(rendered, cleanup) =
+        terminal_render_test_helper.try_render(model, fn() { Nil })
+      let assert Ok(output) = rendered
+      assert terminal_render_test_helper.is_clean(cleanup)
+      assert string.contains(output, visible)
+      // Shore's own ANSI styling remains; note-supplied OSC and controls do not.
+      assert !string.contains(output, "\u{1b}]")
+      assert !string.contains(output, "\u{7}")
+      assert !string.contains(output, "\u{7f}")
+      assert !string.contains(output, "\u{85}")
+    },
+  )
+  assert editing.body_input == raw <> " body"
+  assert tagging.tag_input == raw
+  assert creating.title_input == raw
+  assert creating.body_input == raw
+  let #(edited, cleanup) =
+    terminal_render_test_helper.try_edit(creating, [
+      key.Tab,
+      key.End,
+      key.Char("!"),
+      key.Tab,
+      key.End,
+      key.Char("!"),
+    ])
+  let assert Ok(creating) = edited
+  assert terminal_render_test_helper.is_clean(cleanup)
+  assert creating.title_input == raw <> "!"
+  assert creating.body_input == raw <> "!"
+  let assert #(saving, [save]) = tui.update(creating, tui.SubmitCreate)
+  let assert tui.NoteCreated(_, Ok(created_id)) = save()
+  let assert Ok(created) = store.get_note(client, created_id)
+  assert created.title == raw <> "!"
+  assert created.body == raw <> "!"
+  assert saving.title_input == raw <> "!"
+  let #(edited, cleanup) =
+    terminal_render_test_helper.try_edit(editing, [
+      key.Tab,
+      key.End,
+      key.Char("!"),
+    ])
+  let assert Ok(editing) = edited
+  assert terminal_render_test_helper.is_clean(cleanup)
+  assert editing.body_input == raw <> " body!"
+  let assert #(saving, [save]) = tui.update(editing, tui.SubmitEdit(id))
+  assert save() == tui.NoteUpdated(saving.request, id, Ok(Nil))
+  let assert Ok(note) = store.get_note(client, id)
+  assert note.title == raw
+  assert note.body == raw <> " body!"
+  assert store.get_tags(client, id) == Ok([raw])
+  let assert Ok(history) = store.get_history(client, id)
+  assert list.any(history, fn(revision) { revision.body == raw })
 }
 
 pub fn tui_async_success_test() -> Nil {
@@ -57,6 +169,10 @@ pub fn tui_async_success_test() -> Nil {
     tui.update(tagging, tui.TagToggled(tagging.request, 1, Error("tag failed")))
   assert tag_error.tag_input == "tag"
   assert tag_error.status == tui.Failure("tag failed")
+  let assert #(retrying, [retry]) =
+    tui.update(tag_error, tui.SubmitToggleTag(1))
+  assert retry() == tui.TagToggled(retrying.request, 1, Ok(False))
+  assert store.get_tags(store, 1) == Ok([])
   let #(list, _) = tui.update(tag_error, tui.GoToList)
   assert list.status == tui.NoStatus
 }
@@ -178,8 +294,32 @@ pub fn web_async_success_test() -> Nil {
   assert tag_error.tag_input == "tag"
   assert tag_error.status == web.Failure("tag failed")
   assert run_effect(effect) == Error(Nil)
+  let #(retrying, retry) = web.update(tag_error, web.SubmitToggleTag(1))
+  assert run_effect(retry) == Ok(web.TagToggled(retrying.request, 1, Ok(False)))
+  assert store.get_tags(store, 1) == Ok([])
   let #(list, _) = web.update(tag_error, web.GoToList)
   assert list.status == web.NoStatus
+}
+
+pub fn web_multiline_body_controls_test() -> Nil {
+  use store <- with_store
+  let #(initial, _) = web.init(store)
+  let assert Ok(note) = store.get_note(store, 1)
+  list.each([web.NoteCreate, web.NoteEdit(1)], fn(screen) {
+    let form =
+      web.Model(
+        ..initial,
+        screen:,
+        detail_note: Ok(note),
+        title_input: note.title,
+        body_input: "first line\nsecond line",
+      )
+      |> web.view
+      |> element.to_string
+    assert string.contains(form, "<textarea")
+    assert string.contains(form, ">first line\nsecond line</textarea>")
+    assert list.length(string.split(form, "<input")) == 2
+  })
 }
 
 pub fn web_late_completions_test() -> Nil {
@@ -269,6 +409,11 @@ pub fn websocket_success_and_cleanup_test() -> Nil {
   socket_lifecycle(store, False)
 }
 
+pub fn web_guarded_http_and_websocket_test() -> Nil {
+  use store <- with_store
+  assert guarded_requests(store) == "one"
+}
+
 pub fn tui_create_draft_and_delete_navigation_test() -> Nil {
   use store <- with_store
   let #(initial, _) = tui.init(store)
@@ -282,6 +427,11 @@ pub fn tui_create_draft_and_delete_navigation_test() -> Nil {
   assert unchanged == draft
   let assert Ok(notes) = store.list_notes(store)
   assert list.length(notes) == 2
+  let assert #(newer, [create_draft]) = tui.update(draft, tui.SubmitCreate)
+  let #(created_draft, _) = tui.update(newer, create_draft())
+  assert created_draft.screen == tui.NoteList
+  let assert Ok(note) = store.get_note(store, 3)
+  assert note.body == "new draft"
   let #(away, _) = tui.update(pending, tui.GoToList)
   let #(new_form, _) = tui.update(away, tui.GoToCreate)
   let assert #(unchanged, []) = tui.update(new_form, created)
@@ -312,6 +462,12 @@ pub fn web_create_draft_and_delete_navigation_test() -> Nil {
   assert run_effect(ignored) == Error(Nil)
   let assert Ok(notes) = store.list_notes(store)
   assert list.length(notes) == 2
+  let #(newer, create_draft) = web.update(draft, web.SubmitCreate)
+  let assert Ok(completion) = run_effect(create_draft)
+  let #(created_draft, _) = web.update(newer, completion)
+  assert created_draft.screen == web.NoteList
+  let assert Ok(note) = store.get_note(store, 3)
+  assert note.body == "new draft"
   let #(away, _) = web.update(pending, web.GoToList)
   let #(new_form, _) = web.update(away, web.GoToCreate)
   let #(unchanged, ignored) = web.update(new_form, created)
@@ -335,9 +491,10 @@ pub fn tui_same_note_revisit_and_form_revision_test() -> Nil {
   let #(initial, _) = tui.init(store)
   let #(editing, _) = tui.update(initial, tui.GoToEdit(1))
   let assert #(pending, [save]) = tui.update(editing, tui.SubmitEdit(1))
+  let assert #(pending, []) = tui.update(pending, tui.SubmitEdit(1))
   let saved = save()
   let #(revised, _) = tui.update(pending, tui.BodyChanged("keep draft"))
-  let #(newer, _) = tui.update(pending, tui.SubmitEdit(1))
+  let #(newer, _) = tui.update(revised, tui.SubmitEdit(1))
   let #(away, _) = tui.update(pending, tui.GoToList)
   let #(revisited, _) = tui.update(away, tui.GoToEdit(1))
   list.each([revised, newer, revisited], fn(current) {
@@ -347,12 +504,19 @@ pub fn tui_same_note_revisit_and_form_revision_test() -> Nil {
   let #(detail, _) = tui.update(initial, tui.GoToDetail(1))
   let #(tagging, _) = tui.update(detail, tui.TagChanged("tag"))
   let assert #(pending, [toggle]) = tui.update(tagging, tui.SubmitToggleTag(1))
+  let assert #(pending, []) = tui.update(pending, tui.SubmitToggleTag(1))
   let toggled = toggle()
   let #(revised, _) = tui.update(pending, tui.TagChanged("keep tag"))
-  let #(newer, _) = tui.update(pending, tui.SubmitToggleTag(1))
+  let #(newer, _) = tui.update(revised, tui.SubmitToggleTag(1))
   let #(away, _) = tui.update(pending, tui.GoToList)
   let #(revisited, _) = tui.update(away, tui.GoToDetail(1))
-  list.each([revised, newer, revisited], fn(current) {
+  let assert #(tagged, [_]) = tui.update(revised, toggled)
+  assert tagged.tag_input == "keep tag"
+  assert tagged.status == tui.Success("Tag added")
+  let #(retyped, _) = tui.update(revised, tui.TagChanged("tag"))
+  let assert #(tagged, [_]) = tui.update(retyped, toggled)
+  assert tagged.tag_input == "tag"
+  list.each([newer, away, revisited], fn(current) {
     let assert #(unchanged, []) = tui.update(current, toggled)
     assert unchanged == current
   })
@@ -363,9 +527,11 @@ pub fn web_same_note_revisit_and_form_revision_test() -> Nil {
   let #(initial, _) = web.init(store)
   let #(editing, _) = web.update(initial, web.GoToEdit(1))
   let #(pending, save) = web.update(editing, web.SubmitEdit(1))
+  let #(pending, ignored) = web.update(pending, web.SubmitEdit(1))
+  assert run_effect(ignored) == Error(Nil)
   let assert Ok(saved) = run_effect(save)
   let #(revised, _) = web.update(pending, web.BodyChanged("keep draft"))
-  let #(newer, _) = web.update(pending, web.SubmitEdit(1))
+  let #(newer, _) = web.update(revised, web.SubmitEdit(1))
   let #(away, _) = web.update(pending, web.GoToList)
   let #(revisited, _) = web.update(away, web.GoToEdit(1))
   list.each([revised, newer, revisited], fn(current) {
@@ -376,12 +542,21 @@ pub fn web_same_note_revisit_and_form_revision_test() -> Nil {
   let #(detail, _) = web.update(initial, web.GoToDetail(1))
   let #(tagging, _) = web.update(detail, web.TagChanged("tag"))
   let #(pending, toggle) = web.update(tagging, web.SubmitToggleTag(1))
+  let #(pending, ignored) = web.update(pending, web.SubmitToggleTag(1))
+  assert run_effect(ignored) == Error(Nil)
   let assert Ok(toggled) = run_effect(toggle)
   let #(revised, _) = web.update(pending, web.TagChanged("keep tag"))
-  let #(newer, _) = web.update(pending, web.SubmitToggleTag(1))
+  let #(newer, _) = web.update(revised, web.SubmitToggleTag(1))
   let #(away, _) = web.update(pending, web.GoToList)
   let #(revisited, _) = web.update(away, web.GoToDetail(1))
-  list.each([revised, newer, revisited], fn(current) {
+  let #(tagged, refresh) = web.update(revised, toggled)
+  assert tagged.tag_input == "keep tag"
+  assert tagged.status == web.Success("Tag added")
+  let assert Ok(web.NoteDetailLoaded(_, 1, Ok(_))) = run_effect(refresh)
+  let #(retyped, _) = web.update(revised, web.TagChanged("tag"))
+  let #(tagged, _) = web.update(retyped, toggled)
+  assert tagged.tag_input == "tag"
+  list.each([newer, away, revisited], fn(current) {
     let #(unchanged, ignored) = web.update(current, toggled)
     assert unchanged == current
     assert run_effect(ignored) == Error(Nil)
@@ -394,17 +569,20 @@ pub fn tui_out_of_order_load_and_submission_test() -> Nil {
   let old_list_result = old_list()
   let #(first, _) = tui.update(initial, tui.GoToCreate)
   let #(first, _) = tui.update(first, tui.TitleChanged("new note"))
-  let assert #(first, [old_create]) = tui.update(first, tui.SubmitCreate)
-  let assert #(second, [new_create]) = tui.update(first, tui.SubmitCreate)
-  let old_result = old_create()
-  let assert #(unchanged, []) = tui.update(second, old_result)
-  assert unchanged == second
-  let assert #(listing, [new_list]) = tui.update(second, new_create())
+  let assert #(first, [create]) = tui.update(first, tui.SubmitCreate)
+  let assert #(second, []) = tui.update(first, tui.SubmitCreate)
+  let assert #(listing, [new_list]) = tui.update(second, create())
   assert listing.screen == tui.NoteList
   let #(loaded, _) = tui.update(listing, new_list())
-  assert list.length(loaded.notes) == 3
+  assert list.length(loaded.notes) == 2
   let assert #(unchanged, []) = tui.update(loaded, old_list_result)
   assert unchanged == loaded
+  let #(creating, _) = tui.update(loaded, tui.GoToCreate)
+  let #(creating, _) = tui.update(creating, tui.TitleChanged("new note"))
+  let assert #(pending, [create]) = tui.update(creating, tui.SubmitCreate)
+  let assert #(listing, [load]) = tui.update(pending, create())
+  let #(loaded, _) = tui.update(listing, load())
+  assert list.length(loaded.notes) == 3
   let assert #(first, [old_detail]) = tui.update(loaded, tui.GoToDetail(1))
   let old_detail_result = old_detail()
   let assert Ok(Nil) = store.update_note(store, 1, "newest body")
@@ -425,21 +603,26 @@ pub fn web_out_of_order_load_and_submission_test() -> Nil {
   let assert Ok(old_list_result) = run_effect(old_list)
   let #(first, _) = web.update(initial, web.GoToCreate)
   let #(first, _) = web.update(first, web.TitleChanged("new note"))
-  let #(first, old_create) = web.update(first, web.SubmitCreate)
-  let #(second, new_create) = web.update(first, web.SubmitCreate)
-  let assert Ok(old_result) = run_effect(old_create)
-  let #(unchanged, ignored) = web.update(second, old_result)
-  assert unchanged == second
+  let #(first, create) = web.update(first, web.SubmitCreate)
+  let #(second, ignored) = web.update(first, web.SubmitCreate)
   assert run_effect(ignored) == Error(Nil)
-  let assert Ok(new_result) = run_effect(new_create)
-  let #(listing, new_list) = web.update(second, new_result)
+  let assert Ok(completion) = run_effect(create)
+  let #(listing, new_list) = web.update(second, completion)
   assert listing.screen == web.NoteList
   let assert Ok(completion) = run_effect(new_list)
   let #(loaded, _) = web.update(listing, completion)
-  assert list.length(loaded.notes) == 3
+  assert list.length(loaded.notes) == 2
   let #(unchanged, ignored) = web.update(loaded, old_list_result)
   assert unchanged == loaded
   assert run_effect(ignored) == Error(Nil)
+  let #(creating, _) = web.update(loaded, web.GoToCreate)
+  let #(creating, _) = web.update(creating, web.TitleChanged("new note"))
+  let #(pending, create) = web.update(creating, web.SubmitCreate)
+  let assert Ok(completion) = run_effect(create)
+  let #(listing, load) = web.update(pending, completion)
+  let assert Ok(completion) = run_effect(load)
+  let #(loaded, _) = web.update(listing, completion)
+  assert list.length(loaded.notes) == 3
   let #(first, old_detail) = web.update(loaded, web.GoToDetail(1))
   let assert Ok(old_result) = run_effect(old_detail)
   let assert Ok(Nil) = store.update_note(store, 1, "newest body")
@@ -455,6 +638,52 @@ pub fn web_out_of_order_load_and_submission_test() -> Nil {
   let #(unchanged, ignored) = web.update(loaded, old_result)
   assert unchanged == loaded
   assert run_effect(ignored) == Error(Nil)
+}
+
+pub fn tui_pending_tag_toggle_test() -> Nil {
+  use store <- with_store
+  let #(initial, _) = tui.init(store)
+  let assert #(loading, [load]) = tui.update(initial, tui.GoToDetail(1))
+  let #(loaded, _) = tui.update(loading, load())
+  let #(tagging, _) = tui.update(loaded, tui.TagChanged("tag"))
+  let assert #(pending, [toggle]) = tui.update(tagging, tui.SubmitToggleTag(1))
+  let #(pending, _) = tui.update(pending, tui.TagChanged("tag"))
+  let assert #(pending, []) = tui.update(pending, tui.SubmitToggleTag(1))
+  let assert #(tagged, [refresh]) = tui.update(pending, toggle())
+  assert store.get_tags(store, 1) == Ok(["tag"])
+  let #(loaded, _) = tui.update(tagged, refresh())
+  let #(tagging, _) = tui.update(loaded, tui.TagChanged("tag"))
+  let assert #(pending, [toggle]) = tui.update(tagging, tui.SubmitToggleTag(1))
+  let assert #(pending, []) = tui.update(pending, tui.SubmitToggleTag(1))
+  let #(untagged, _) = tui.update(pending, toggle())
+  assert untagged.status == tui.Success("Tag removed")
+  assert store.get_tags(store, 1) == Ok([])
+}
+
+pub fn web_pending_tag_toggle_test() -> Nil {
+  use store <- with_store
+  let #(initial, _) = web.init(store)
+  let #(loading, load) = web.update(initial, web.GoToDetail(1))
+  let assert Ok(completion) = run_effect(load)
+  let #(loaded, _) = web.update(loading, completion)
+  let #(tagging, _) = web.update(loaded, web.TagChanged("tag"))
+  let #(pending, toggle) = web.update(tagging, web.SubmitToggleTag(1))
+  let #(pending, _) = web.update(pending, web.TagChanged("tag"))
+  let #(pending, ignored) = web.update(pending, web.SubmitToggleTag(1))
+  assert run_effect(ignored) == Error(Nil)
+  let assert Ok(completion) = run_effect(toggle)
+  let #(tagged, refresh) = web.update(pending, completion)
+  assert store.get_tags(store, 1) == Ok(["tag"])
+  let assert Ok(completion) = run_effect(refresh)
+  let #(loaded, _) = web.update(tagged, completion)
+  let #(tagging, _) = web.update(loaded, web.TagChanged("tag"))
+  let #(pending, toggle) = web.update(tagging, web.SubmitToggleTag(1))
+  let #(pending, ignored) = web.update(pending, web.SubmitToggleTag(1))
+  assert run_effect(ignored) == Error(Nil)
+  let assert Ok(completion) = run_effect(toggle)
+  let #(untagged, _) = web.update(pending, completion)
+  assert untagged.status == web.Success("Tag removed")
+  assert store.get_tags(store, 1) == Ok([])
 }
 
 pub fn detail_tag_decode_failure_test() -> Nil {
@@ -530,6 +759,9 @@ pub fn tui_same_value_callbacks_keep_submissions_test() -> Nil {
     )
   assert failed.screen == tui.NoteCreate
   assert failed.status == tui.Failure("create failed")
+  let assert #(retrying, [retry]) = tui.update(failed, tui.SubmitCreate)
+  let #(retried, _) = tui.update(retrying, retry())
+  assert retried.status == tui.Success("Created note #3")
   let #(editing, _) = tui.update(initial, tui.GoToEdit(1))
   let #(editing, _) = tui.update(editing, tui.BodyChanged("edited"))
   let assert #(pending, [save]) = tui.update(editing, tui.SubmitEdit(1))
@@ -578,6 +810,10 @@ pub fn web_same_value_callbacks_keep_submissions_test() -> Nil {
   assert run_effect(ignored) == Error(Nil)
   assert failed.screen == web.NoteCreate
   assert failed.status == web.Failure("create failed")
+  let #(retrying, retry) = web.update(failed, web.SubmitCreate)
+  let assert Ok(completion) = run_effect(retry)
+  let #(retried, _) = web.update(retrying, completion)
+  assert retried.status == web.Success("Created note #3")
   let #(editing, _) = web.update(initial, web.GoToEdit(1))
   let #(editing, _) = web.update(editing, web.BodyChanged("edited"))
   let #(pending, save) = web.update(editing, web.SubmitEdit(1))
@@ -606,12 +842,22 @@ pub fn web_same_value_callbacks_keep_submissions_test() -> Nil {
   assert run_effect(ignored) == Error(Nil)
 }
 
-pub fn tui_tag_draft_replaces_pending_refresh_test() -> Nil {
-  with_store(assert_tui_tag_refresh(_, False))
-  with_partial_store(False, True, assert_tui_tag_refresh(_, True))
+pub fn tui_tag_draft_preserves_pending_refresh_test() -> Nil {
+  list.each([True, False], fn(before_reply) {
+    with_store(assert_tui_tag_refresh(_, False, before_reply))
+    with_partial_store(False, True, assert_tui_tag_refresh(
+      _,
+      True,
+      before_reply,
+    ))
+  })
 }
 
-fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
+fn assert_tui_tag_refresh(
+  store: store.Store,
+  history_fails: Bool,
+  before_reply: Bool,
+) -> Nil {
   let #(initial, _) = tui.init(store)
   let assert #(loading, [load]) = tui.update(initial, tui.GoToDetail(1))
   let #(loaded, _) = tui.update(loading, load())
@@ -619,18 +865,43 @@ fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   let assert #(pending, [toggle]) = tui.update(tagging, tui.SubmitToggleTag(1))
   let assert #(focused, []) = tui.update(pending, tui.TagChanged("added"))
   assert focused == pending
-  let assert #(tagged, [old_refresh]) = tui.update(focused, toggle())
+  let toggled = toggle()
+  let assert #(focused, []) = case before_reply {
+    True -> tui.update(focused, tui.TagChanged("next draft"))
+    False -> #(focused, [])
+  }
+  let assert #(tagged, [refresh]) = tui.update(focused, toggled)
   assert tagged.detail_loading
-  assert tagged.tag_input == ""
-  let assert #(unchanged, []) = tui.update(tagged, tui.SubmitToggleTag(1))
-  assert unchanged == tagged
-  let assert #(draft, [refresh]) =
-    tui.update(tagged, tui.TagChanged("next draft"))
+  assert tagged.tag_input
+    == case before_reply {
+      True -> "next draft"
+      False -> ""
+    }
+  case before_reply {
+    False -> {
+      let assert #(unchanged, []) = tui.update(tagged, tui.SubmitToggleTag(1))
+      assert unchanged == tagged
+    }
+    True -> Nil
+  }
+  let draft =
+    list.fold(["n", "ne", "next draft"], tagged, fn(model, text) {
+      let assert #(draft, []) = tui.update(model, tui.TagChanged(text))
+      assert draft.detail_loading
+      draft
+    })
   let assert #(focused, []) = tui.update(draft, tui.TagChanged("next draft"))
   assert focused == draft
-  let old_result = old_refresh()
-  let assert #(unchanged, []) = tui.update(draft, old_result)
-  assert unchanged == draft
+  let refreshed_result = refresh()
+  let #(away, _) = tui.update(draft, tui.GoToList)
+  let #(other_note, _) = tui.update(draft, tui.GoToDetail(2))
+  let #(revisited, _) = tui.update(away, tui.GoToDetail(1))
+  list.each([away, other_note, revisited], fn(current) {
+    list.each([toggled, refreshed_result], fn(completion) {
+      let assert #(unchanged, []) = tui.update(current, completion)
+      assert unchanged == current
+    })
+  })
   let #(new_submission, _) = tui.update(draft, tui.SubmitToggleTag(1))
   let assert #(failed, [recover]) =
     tui.update(
@@ -642,7 +913,7 @@ fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   assert recovered.tag_input == "next draft"
   let assert Ok(recovered_tags) = recovered.detail_tags
   assert list.contains(recovered_tags, "added")
-  let assert #(refreshed, []) = tui.update(draft, refresh())
+  let assert #(refreshed, []) = tui.update(draft, refreshed_result)
   assert !refreshed.detail_loading
   assert refreshed.tag_input == "next draft"
   assert refreshed.status == tui.Success("Tag added")
@@ -662,19 +933,29 @@ fn assert_tui_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
       assert refreshed.detail_history == Ok([])
     }
   }
-  let assert #(unchanged, []) = tui.update(refreshed, old_result)
+  let assert #(unchanged, []) = tui.update(refreshed, refreshed_result)
   assert unchanged == refreshed
   let assert #(next_draft, []) =
     tui.update(refreshed, tui.TagChanged("later draft"))
   assert !next_draft.detail_loading
 }
 
-pub fn web_tag_draft_replaces_pending_refresh_test() -> Nil {
-  with_store(assert_web_tag_refresh(_, False))
-  with_partial_store(False, True, assert_web_tag_refresh(_, True))
+pub fn web_tag_draft_preserves_pending_refresh_test() -> Nil {
+  list.each([True, False], fn(before_reply) {
+    with_store(assert_web_tag_refresh(_, False, before_reply))
+    with_partial_store(False, True, assert_web_tag_refresh(
+      _,
+      True,
+      before_reply,
+    ))
+  })
 }
 
-fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
+fn assert_web_tag_refresh(
+  store: store.Store,
+  history_fails: Bool,
+  before_reply: Bool,
+) -> Nil {
   let #(initial, _) = web.init(store)
   let #(loading, load) = web.update(initial, web.GoToDetail(1))
   let assert Ok(completion) = run_effect(load)
@@ -685,21 +966,48 @@ fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   let #(focused, ignored) = web.update(pending, web.TagChanged("added"))
   assert run_effect(ignored) == Error(Nil)
   assert focused == pending
-  let assert Ok(completion) = run_effect(toggle)
-  let #(tagged, old_refresh) = web.update(focused, completion)
-  assert tagged.detail_loading
-  assert tagged.tag_input == ""
-  let #(unchanged, ignored) = web.update(tagged, web.SubmitToggleTag(1))
-  assert unchanged == tagged
+  let assert Ok(toggled) = run_effect(toggle)
+  let #(focused, ignored) = case before_reply {
+    True -> web.update(focused, web.TagChanged("next draft"))
+    False -> #(focused, effect.none())
+  }
   assert run_effect(ignored) == Error(Nil)
-  let #(draft, refresh) = web.update(tagged, web.TagChanged("next draft"))
+  let #(tagged, refresh) = web.update(focused, toggled)
+  assert tagged.detail_loading
+  assert tagged.tag_input
+    == case before_reply {
+      True -> "next draft"
+      False -> ""
+    }
+  case before_reply {
+    False -> {
+      let #(unchanged, ignored) = web.update(tagged, web.SubmitToggleTag(1))
+      assert unchanged == tagged
+      assert run_effect(ignored) == Error(Nil)
+    }
+    True -> Nil
+  }
+  let draft =
+    list.fold(["n", "ne", "next draft"], tagged, fn(model, text) {
+      let #(draft, ignored) = web.update(model, web.TagChanged(text))
+      assert run_effect(ignored) == Error(Nil)
+      assert draft.detail_loading
+      draft
+    })
   let #(focused, ignored) = web.update(draft, web.TagChanged("next draft"))
   assert focused == draft
   assert run_effect(ignored) == Error(Nil)
-  let assert Ok(old_result) = run_effect(old_refresh)
-  let #(unchanged, ignored) = web.update(draft, old_result)
-  assert unchanged == draft
-  assert run_effect(ignored) == Error(Nil)
+  let assert Ok(refreshed_result) = run_effect(refresh)
+  let #(away, _) = web.update(draft, web.GoToList)
+  let #(other_note, _) = web.update(draft, web.GoToDetail(2))
+  let #(revisited, _) = web.update(away, web.GoToDetail(1))
+  list.each([away, other_note, revisited], fn(current) {
+    list.each([toggled, refreshed_result], fn(completion) {
+      let #(unchanged, ignored) = web.update(current, completion)
+      assert unchanged == current
+      assert run_effect(ignored) == Error(Nil)
+    })
+  })
   let #(new_submission, _) = web.update(draft, web.SubmitToggleTag(1))
   let #(failed, recover) =
     web.update(
@@ -712,8 +1020,7 @@ fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
   assert recovered.tag_input == "next draft"
   let assert Ok(recovered_tags) = recovered.detail_tags
   assert list.contains(recovered_tags, "added")
-  let assert Ok(completion) = run_effect(refresh)
-  let #(refreshed, ignored) = web.update(draft, completion)
+  let #(refreshed, ignored) = web.update(draft, refreshed_result)
   assert run_effect(ignored) == Error(Nil)
   assert !refreshed.detail_loading
   assert refreshed.tag_input == "next draft"
@@ -734,7 +1041,7 @@ fn assert_web_tag_refresh(store: store.Store, history_fails: Bool) -> Nil {
       assert refreshed.detail_history == Ok([])
     }
   }
-  let #(unchanged, ignored) = web.update(refreshed, old_result)
+  let #(unchanged, ignored) = web.update(refreshed, refreshed_result)
   assert unchanged == refreshed
   assert run_effect(ignored) == Error(Nil)
   let #(next_draft, ignored) =
@@ -920,6 +1227,9 @@ fn unique_integer() -> Int
 
 @external(erlang, "dotes_test_ffi", "socket_lifecycle")
 fn socket_lifecycle(store: store.Store, fail_send: Bool) -> Nil
+
+@external(erlang, "dotes_test_ffi", "guarded_requests")
+fn guarded_requests(store: store.Store) -> String
 
 @external(erlang, "dotes_test_ffi", "socket_init_failure")
 fn socket_init_failure() -> Nil

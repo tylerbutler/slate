@@ -1,7 +1,7 @@
 package = "slate"
 kind = "Breaking"
 body = """
-Ordinary table opens and `is_dets_file` use the requested Unicode filename.
+#### Ordinary table opens and `is_dets_file` use the requested Unicode filename.
 
 The same non-ASCII path can select a different file after upgrading:
 

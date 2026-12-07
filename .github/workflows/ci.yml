@@ -30,6 +30,47 @@ permissions:
   contents: read
 
 jobs:
+  native-scope:
+    name: Native qualification scope
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.native != 'false' || steps.changes.outputs.all_count == '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide native qualification
+        id: changes
+        if: github.event_name == 'pull_request' && github.event.action != 'closed' && inputs.revision == ''
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # ratchet:dorny/paths-filter@v4.0.3
+        with:
+          # Compare the checked-out event revision, not the PR API's current file list.
+          token: ''
+          filters: |
+            all:
+              - '**'
+            native:
+              - '**/*.{erl,hrl,rs}'
+              # NIF bindings and records encoded by Rust.
+              - 'src/slate.gleam'
+              - 'src/slate/exclusive.gleam'
+              - 'src/slate/internal/exclusive_session.gleam'
+              - 'priv/**'
+              - '.cargo/**'
+              - '**/gleam.toml'
+              - '**/manifest.toml'
+              - '.mise.toml'
+              - '.gitattributes'
+              - '.gitignore'
+              - 'LICENSE'
+              - 'justfile'
+              - '.github/actions/**'
+              - '.github/scripts/**'
+              - '.github/workflows/**'
+              - 'test/support/**'
+
   test:
     runs-on: ubuntu-latest
     name: Test
@@ -37,9 +78,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
 
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
 
       - name: Check workspace
         run: trellis doctor --format github
@@ -58,6 +102,8 @@ jobs:
 
   native:
     name: Native (${{ matrix.target }})
+    needs: native-scope
+    if: needs.native-scope.outputs.required == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -83,8 +129,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
       - name: Setup pinned Rust
         run: rustup show active-toolchain
         working-directory: priv/slate_lock/source
@@ -94,8 +143,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            build/native
-          key: native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('priv/slate_lock/source/Cargo.lock', 'priv/slate_lock/source/rust-toolchain.toml') }}
+          key: native-deps-${{ runner.os }}-${{ runner.arch }}-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('priv/slate_lock/source/Cargo.lock', 'priv/slate_lock/source/rust-toolchain.toml') }}
+          restore-keys: |
+            native-deps-${{ runner.os }}-${{ runner.arch }}-${{ matrix.os }}-${{ matrix.target }}-
       - name: Check and build native component
         run: just native-check && just native-build
       - name: Reject Linux file-mount aliases
@@ -107,15 +157,29 @@ jobs:
           sudo -n unshare --mount --fork --propagation private -- \
             env SLATE_PRIVATE_MOUNT_NAMESPACE=1 "$binary" --ignored
       - name: Check native license notices
-        run: just native-license-tools && just native-licenses-check
-      - name: Enable NTFS short names for alias proofs
+        run: just native-licenses-check
+      - name: Windows library, independent-VM, and lifecycle tests on NTFS
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $drive = (Get-Item .).PSDrive.Name + ":"
+          # The hosted runner's D: workspace uses ReFS, which has no short names.
+          $drive = $env:SystemDrive
+          $volume = Get-Volume -DriveLetter $drive.TrimEnd(':')
+          if ($volume.FileSystemType -ne 'NTFS') {
+            throw "Short-name alias proofs require NTFS; $drive uses $($volume.FileSystemType)"
+          }
           fsutil 8dot3name set $drive 0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $testRoot = Join-Path "$drive\" ("slate-tests-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path $testRoot | Out-Null
+          Copy-Item gleam.toml, manifest.toml, src, test, priv -Destination $testRoot -Recurse
+          New-Item -ItemType Directory -Path "$testRoot\build" | Out-Null
+          Copy-Item build/packages -Destination "$testRoot\build" -Recurse
+          Set-Location $testRoot
+          gleam test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Library, independent-VM, and lifecycle tests
+        if: runner.os != 'Windows'
         run: gleam test
       - name: Package and relocation proofs
         run: just native-package-check
@@ -142,8 +206,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
       - name: Collect same-revision native artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
         with:
@@ -174,16 +241,7 @@ jobs:
             gh api "repos/$GH_REPO/actions/artifacts/$SBOM_ID/zip" > build/sbom-original.zip
             printf '%s  %s\n' "$SBOM_DIGEST" build/sbom-original.zip | sha256sum --check
             unzip -oq build/sbom-original.zip slate-gleam.cdx.json slate-native.cdx.json -d priv/sbom
-            for file in priv/sbom/slate-gleam.cdx.json priv/sbom/slate-native.cdx.json; do
-              verified=$(gh attestation verify "$file" --repo "$GH_REPO" \
-                --signer-workflow "$GH_REPO/.github/workflows/ci.yml" \
-                --predicate-type https://github.com/tylerbutler/slate/attestations/source-checkout/v1 \
-                --format json --jq "any(.[]; .verificationResult.statement.predicate.repository == \"$GH_REPO\" and .verificationResult.statement.predicate.revision == \"$RELEASE_SHA\")")
-              if [[ "$verified" != true ]]; then
-                echo "::error::Original SBOM attestation does not match the approved checkout."
-                exit 1
-              fi
-            done
+            bash .github/scripts/verify-checkout.sh "$RELEASE_SHA" priv/sbom/*.cdx.json
           fi
           just sbom-check
       - name: Prove complete native package and original SBOM bytes
@@ -216,8 +274,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
       - name: Download complete Hex archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8
         with:
@@ -257,7 +318,6 @@ jobs:
       id-token: write
       attestations: write
       actions: read
-      pull-requests: read
       statuses: write
     runs-on: ubuntu-latest
     outputs:
@@ -293,7 +353,7 @@ jobs:
               "revision": "${{ inputs.revision || github.sha }}"
             }
 
-      - name: Checkout release qualification policy
+      - name: Checkout release verification policy
         if: inputs.revision != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
@@ -324,9 +384,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
 
       - name: Setup environment
         uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
 
       - name: Build documentation
         run: just docs

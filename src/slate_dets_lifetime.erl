@@ -30,36 +30,42 @@ call(Request) ->
 
 server() ->
     case persistent_term:get(?MODULE, undefined) of
-        undefined ->
-            global:trans({{?MODULE, start}, self()}, fun start/0, [node()]);
+        undefined -> start();
         Pid -> Pid
     end.
 
 start() ->
-    case persistent_term:get(?MODULE, undefined) of
-        undefined ->
-            %% Like DETS itself, this VM-wide service belongs to kernel_safe_sup,
-            %% not to whichever application/process happens to open first.
-            Child = #{id => ?MODULE, start => {?MODULE, start_link, []},
-                      restart => temporary, shutdown => 5000,
-                      type => worker, modules => [?MODULE]},
-            Pid = case supervisor:start_child(kernel_safe_sup, Child) of
-                {ok, Started} -> Started;
-                {error, {already_started, Started}} -> Started;
-                {error, Reason} -> error({slate_dets_lifetime_unavailable, Reason})
-            end,
-            %% One fixed VM-lifetime marker, not per-path persistent terms.
-            %% Never erase/restart after failure: unknown closing files must
-            %% not be opened by a fresh, empty allocator. Close remains usable.
-            persistent_term:put(?MODULE, Pid),
-            Pid;
-        Pid -> Pid
+    %% Like DETS itself, this VM-wide service belongs to kernel_safe_sup,
+    %% not to whichever application/process happens to open first.
+    %% The supervisor serializes this fixed child ID, including init. No
+    %% global startup lock (or its randomized contention backoff) is needed.
+    Child = #{id => ?MODULE, start => {?MODULE, start_link, []},
+              restart => temporary, shutdown => 5000,
+              type => worker, modules => [?MODULE]},
+    try supervisor:start_child(kernel_safe_sup, Child) of
+        {ok, Pid} -> Pid;
+        {error, {already_started, Pid}} -> Pid;
+        {error, Reason} -> error({slate_dets_lifetime_unavailable, Reason})
+    catch exit:Reason -> error({slate_dets_lifetime_unavailable, Reason})
     end.
 
 start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
-init([]) -> {ok, #state{}}.
+init([]) ->
+    case persistent_term:get(?MODULE, undefined) of
+        undefined ->
+            %% Publish before acknowledging startup, even if the caller died.
+            %% One fixed VM-lifetime marker, not per-path persistent terms.
+            %% Never erase/restart after failure: unknown closing files must
+            %% not be opened by a fresh, empty allocator. Close remains usable.
+            persistent_term:put(?MODULE, self()),
+            {ok, #state{}};
+        Pid ->
+            %% A stale queued start_child can arrive after the temporary child
+            %% crashed and was removed. It must not start an empty generation.
+            {stop, {slate_dets_lifetime_already_started, Pid}}
+    end.
 
 handle_call({find, Path}, _From, State) ->
     Reply = case maps:find(Path, State#state.paths) of
@@ -164,17 +170,12 @@ fenced_pid(Name, Path) ->
             case dets:info(Name, filename) of
                 undefined -> Pid;
                 Filename ->
-                    case canonical_filename(Filename) of
+                    case slate_dets_ffi:canonicalize_open_path(Filename) of
                         Path -> Pid;
                         _OtherPath -> undefined
                     end
             end
     end.
-
-canonical_filename(Filename) when is_binary(Filename) ->
-    slate_dets_ffi:canonicalize_path(unicode:characters_to_list(Filename));
-canonical_filename(Filename) ->
-    slate_dets_ffi:canonicalize_path(Filename).
 
 complete(Token, Pid, State) ->
     {Opening, Openings} = maps:take(Token, State#state.openings),

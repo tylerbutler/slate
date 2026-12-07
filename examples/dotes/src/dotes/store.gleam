@@ -1,4 +1,6 @@
+import gleam/dynamic
 import gleam/dynamic/decode
+import gleam/erlang/atom
 import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/io
@@ -21,6 +23,8 @@ pub type Note {
 }
 
 /// A historical revision of a note's body.
+/// `edited_at` records the archive time in Unix seconds. Edits within the same
+/// second can share a timestamp, so it cannot establish their edit order.
 pub type Revision {
   Revision(body: String, edited_at: Int)
 }
@@ -36,6 +40,7 @@ pub type Detail {
 
 /// Decoder for Note values stored as {note, Title, Body, CreatedAt}.
 fn note_decoder() -> decode.Decoder(Note) {
+  use _ <- decode.then(record_shape("note", 4))
   use title <- decode.field(1, decode.string)
   use body <- decode.field(2, decode.string)
   use created_at <- decode.field(3, decode.int)
@@ -44,9 +49,25 @@ fn note_decoder() -> decode.Decoder(Note) {
 
 /// Decoder for Revision values stored as {revision, Body, EditedAt}.
 fn revision_decoder() -> decode.Decoder(Revision) {
+  use _ <- decode.then(record_shape("revision", 3))
   use body <- decode.field(1, decode.string)
   use edited_at <- decode.field(2, decode.int)
   decode.success(Revision(body:, edited_at:))
+}
+
+fn record_shape(tag: String, arity: Int) -> decode.Decoder(Nil) {
+  use data <- decode.then(decode.dynamic)
+  use fields <- decode.then(decode.list(decode.dynamic))
+  use actual_tag <- decode.field(0, atom.decoder())
+  // decode.list accepts both lists and tuples. Records must be tuples.
+  case
+    dynamic.classify(data) == "Array"
+    && list.length(fields) == arity
+    && atom.to_string(actual_tag) == tag
+  {
+    True -> decode.success(Nil)
+    False -> decode.failure(Nil, expected: tag <> " record")
+  }
 }
 
 /// Convert Unix seconds to an RFC 3339 UTC string.
@@ -134,7 +155,8 @@ fn session_message(error: exclusive.SessionError) -> String {
       <> " "
       <> cleanup_messages
     }
-    _ -> exclusive.error_message(error)
+    exclusive.AcquisitionFailed(_) | exclusive.SessionFailed(_) ->
+      exclusive.error_message(error)
   }
 }
 
@@ -294,14 +316,18 @@ fn own(
         list.any(issues, fn(issue) {
           case issue.error {
             exclusive.CleanupFailed(..) -> True
-            _ -> False
+            exclusive.AcquisitionFailed(_) | exclusive.SessionFailed(_) -> False
           }
         })
       {
-        True -> io.println("Error closing store: " <> error_message(error))
+        True ->
+          io.println_error("Error closing store: " <> error_message(error))
         False -> Nil
       }
-    _ -> Nil
+    Ok(Nil)
+    | Error(Storage(_))
+    | Error(Directory(_))
+    | Error(OwnerStopped(_)) -> Nil
   }
   case process.receive(stopped, 0) {
     // No callback reached the loop: opening failed. All earlier scopes have
@@ -420,6 +446,7 @@ pub fn get_note(store: Store, id: Int) -> Result(Note, Error) {
 
 /// Read one detail snapshot in the owner. A missing note remains the primary
 /// error; failed supplementary reads do not hide a readable note.
+/// History has no chronological or edit-order guarantee, as in `get_history`.
 pub fn get_detail(store: Store, id: Int) -> Result(Detail, Error) {
   use store <- call(store)
   use note <- result.try(set.lookup(store.notes, key: id))
@@ -451,6 +478,11 @@ pub fn get_tags(store: Store, id: Int) -> Result(List(String), Error) {
 }
 
 /// Get edit history for a note.
+///
+/// Preserves old bodies in duplicate-bag lookup order, without a chronological
+/// or edit-order guarantee. Timestamps have second precision; sorting by them
+/// cannot order edits within the same second. An edit-order guarantee would
+/// require a separate ordering key.
 pub fn get_history(store: Store, id: Int) -> Result(List(Revision), Error) {
   use store <- call(store)
   duplicate_bag.lookup(store.history, key: id)

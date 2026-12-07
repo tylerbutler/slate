@@ -46,6 +46,7 @@ pub type Model {
   Model(
     store: Store,
     request: request.Id,
+    pending_action: Option(Message),
     screen: Screen,
     notes: List(#(Int, Note)),
     detail_note: Result(Note, Nil),
@@ -94,16 +95,7 @@ pub fn main() -> Nil {
 
 fn start_server(store: Store) -> Result(process.Pid, String) {
   let started =
-    fn(request: http_request.Request(Connection)) -> Response(ResponseData) {
-      case http_request.path_segments(request) {
-        [] -> serve_html()
-        ["lustre", "runtime.mjs"] -> serve_runtime()
-        ["ws"] -> serve_websocket(request, store)
-        _ ->
-          response.new(404)
-          |> response.set_body(mist.Bytes(bytes_tree.new()))
-      }
-    }
+    handle_request(_, store)
     |> mist.new
     |> mist.bind("localhost")
     |> mist.port(3000)
@@ -119,6 +111,64 @@ fn start_server(store: Store) -> Result(process.Pid, String) {
 }
 
 // --- HTTP Handlers ---
+
+/// Route a request only after checking its local Host and WebSocket Origin.
+pub fn handle_request(
+  request: http_request.Request(Connection),
+  store: Store,
+) -> Response(ResponseData) {
+  use <- guard_request(request)
+  case http_request.path_segments(request) {
+    [] -> serve_html()
+    ["lustre", "runtime.mjs"] -> serve_runtime()
+    ["ws"] -> serve_websocket(request, store)
+    _ ->
+      response.new(404)
+      |> response.set_body(mist.Bytes(bytes_tree.new()))
+  }
+}
+
+/// Check the local Host and WebSocket Origin before running a route handler.
+/// Requests outside the header allowlists receive HTTP 403.
+pub fn guard_request(
+  request: http_request.Request(body),
+  next: fn() -> Response(ResponseData),
+) -> Response(ResponseData) {
+  let allowed_host = case single_header(request, "host") {
+    Ok("localhost:3000") | Ok("127.0.0.1:3000") -> True
+    _ -> False
+  }
+  let allowed_origin = case http_request.path_segments(request) {
+    ["ws"] ->
+      case single_header(request, "origin") {
+        Ok("http://localhost:3000") | Ok("http://127.0.0.1:3000") -> True
+        _ -> False
+      }
+    _ -> True
+  }
+
+  case allowed_host && allowed_origin {
+    True -> next()
+    False ->
+      response.new(403)
+      |> response.set_header("content-type", "text/plain")
+      |> response.set_body(mist.Bytes(bytes_tree.from_string("Forbidden")))
+  }
+}
+
+fn single_header(
+  request: http_request.Request(body),
+  name: String,
+) -> Result(String, Nil) {
+  case
+    list.filter(request.headers, fn(header) {
+      string.lowercase(header.0) == name
+    })
+  {
+    [#(_, value)] -> Ok(value)
+    _ -> Error(Nil)
+  }
+}
 
 fn serve_html() -> Response(ResponseData) {
   let page =
@@ -299,6 +349,7 @@ pub fn init(store: Store) -> #(Model, Effect(Message)) {
     Model(
       store: store,
       request: request.new(),
+      pending_action: None,
       screen: NoteList,
       notes: [],
       detail_note: Error(Nil),
@@ -407,17 +458,28 @@ fn delete_note_effect(
 /// Apply an event without running its returned effect.
 pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
+    NoteDetailLoaded(context, _, _) | TagToggled(context, _, _) ->
+      case request.same_request(context, model.request) {
+        False -> #(model, effect.none())
+        True ->
+          update_current(
+            Model(
+              ..model,
+              request: request.next(model.request),
+              pending_action: None,
+            ),
+            message,
+          )
+      }
     NotesLoaded(context, _)
-    | NoteDetailLoaded(context, _, _)
     | NoteCreated(context, _)
     | NoteUpdated(context, _, _)
-    | NoteDeleted(context, _)
-    | TagToggled(context, _, _) ->
+    | NoteDeleted(context, _) ->
       case context == model.request {
         False -> #(model, effect.none())
         True ->
           update_current(
-            Model(..model, request: request.next(context)),
+            Model(..model, request: request.next(context), pending_action: None),
             message,
           )
       }
@@ -431,6 +493,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
         Model(
           ..model,
           request: request.navigate(model.request),
+          pending_action: None,
           detail_loading: False,
         ),
         message,
@@ -442,10 +505,18 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
     TagChanged(value) -> update_input(model, message, value != model.tag_input)
     SubmitToggleTag(_) if model.tag_input == "" -> #(model, effect.none())
     SubmitCreate | SubmitEdit(_) | SubmitToggleTag(_) | ConfirmDeleteNote(_) ->
-      update_current(
-        Model(..model, request: request.next(model.request)),
-        message,
-      )
+      case model.pending_action == Some(message) {
+        True -> #(model, effect.none())
+        False ->
+          update_current(
+            Model(
+              ..model,
+              request: request.next(model.request),
+              pending_action: Some(message),
+            ),
+            message,
+          )
+      }
   }
 }
 
@@ -456,14 +527,15 @@ fn update_input(
 ) -> #(Model, Effect(Message)) {
   case changed {
     False -> #(model, effect.none())
-    True -> {
-      let #(model, _) =
-        update_current(
-          Model(..model, request: request.revise(model.request)),
-          message,
-        )
-      #(model, refresh_detail(model))
-    }
+    True ->
+      update_current(
+        Model(
+          ..model,
+          request: request.revise(model.request),
+          pending_action: None,
+        ),
+        message,
+      )
   }
 }
 
@@ -648,7 +720,7 @@ fn update_current(model: Model, message: Message) -> #(Model, Effect(Message)) {
       effect.none(),
     )
 
-    TagToggled(_, id, result) ->
+    TagToggled(context, id, result) ->
       case model.screen {
         NoteDetail(current_id) if current_id == id ->
           case result {
@@ -657,10 +729,14 @@ fn update_current(model: Model, message: Message) -> #(Model, Effect(Message)) {
                 True -> "Tag added"
                 False -> "Tag removed"
               }
+              let tag_input = case context.revision == model.request.revision {
+                True -> ""
+                False -> model.tag_input
+              }
               #(
                 Model(
                   ..model,
-                  tag_input: "",
+                  tag_input: tag_input,
                   status: Success(message),
                   detail_loading: True,
                 ),
@@ -834,11 +910,14 @@ fn view_create(model: Model) -> Element(Message) {
       ]),
       html.label([], [
         html.text("Body"),
-        html.input([
-          attribute.value(model.body_input),
-          attribute.placeholder("Note body"),
-          event.on_input(BodyChanged),
-        ]),
+        html.textarea(
+          [
+            attribute.value(model.body_input),
+            attribute.placeholder("Note body"),
+            event.on_input(BodyChanged),
+          ],
+          model.body_input,
+        ),
       ]),
     ]),
     html.div([attribute.class("actions")], [
@@ -866,11 +945,14 @@ fn view_edit(model: Model, id: Int) -> Element(Message) {
       ]),
       html.label([], [
         html.text("Body"),
-        html.input([
-          attribute.value(model.body_input),
-          attribute.placeholder("Note body"),
-          event.on_input(BodyChanged),
-        ]),
+        html.textarea(
+          [
+            attribute.value(model.body_input),
+            attribute.placeholder("Note body"),
+            event.on_input(BodyChanged),
+          ],
+          model.body_input,
+        ),
       ]),
     ]),
     html.div([attribute.class("actions")], [
@@ -982,11 +1064,12 @@ fn css() -> String {
   .form label { display: flex; flex-direction: column; gap: 0.25rem; color: #888; font-size: 0.85rem; }
   .tag-form { display: flex; gap: 0.5rem; align-items: center; }
 
-  input {
+  input, textarea {
     background: #0f3460; border: 1px solid #444; border-radius: 4px;
     padding: 0.5rem; color: #e0e0e0; font-size: 1rem; width: 100%;
   }
-  input:focus { outline: none; border-color: #64ffda; }
+  input:focus, textarea:focus { outline: none; border-color: #64ffda; }
+  textarea { font-family: inherit; min-height: 6rem; resize: vertical; }
   input:disabled { opacity: 0.5; }
   .tag-form input { width: auto; flex: 1; }
 

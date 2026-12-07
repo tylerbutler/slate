@@ -14,7 +14,7 @@ owner_death() ->
     after 5000 -> error(native_owner_timeout) end,
     {error, busy} = slate_lock_nif:acquire(Path),
     {ok, nil} = slate_lock_nif:release(Token),
-    {error, {os_failure, _}} = slate_lock_nif:release(Token),
+    {error, {os_failure, {file_error_context, none, <<"lock_already_released">>}}} = slate_lock_nif:release(Token),
     {ok, {Next, _}} = slate_lock_nif:acquire(Path),
     {ok, nil} = slate_lock_nif:release(Next),
     exclusive_test_ffi:cleanup_sidecar(Path).

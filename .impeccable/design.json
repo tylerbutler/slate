@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 2,
-	"generatedAt": "2026-07-19T00:00:00Z",
+	"generatedAt": "2026-12-06T06:20:58Z",
 	"title": "Design System: slate",
 	"extensions": {
 		"colorMeta": {
@@ -89,11 +89,13 @@
 			"One blue-gray mineral ramp supplies every neutral; no true grays exist in the system.",
 			"Flat and tonal: depth comes from lightness steps, never from shadows.",
 			"One typeface (Schibsted Grotesk) does all prose and UI work; Spline Sans Mono does all code.",
-			"Starlight conventions are load-bearing; custom styling is confined to tokens."
+			"Starlight conventions are load-bearing; custom styling is confined to tokens.",
+			"Chalk pink marks the logo, header wordmark, full homepage chalkboard illustration, and splash title."
 		],
 		"rules": [
-			{ "name": "The One Stone Rule", "body": "Every neutral is a lightness step of the same blue-gray hue. Introducing a warm gray, a pure gray, or a second accent hue is forbidden — if a new value is needed, quarry it from the existing ramp.", "section": "colors" },
+			{ "name": "The One Stone Rule", "body": "Use the blue-gray ramp for neutral UI colors and Quarried Blue for the interactive accent. Use chalk only as specified in the Chalk Signature Rule.", "section": "colors" },
 			{ "name": "The Working Accent Rule", "body": "Quarried Blue appears only where something is interactive or current (links, actions, active nav). It is never a decoration, a background wash for emphasis, or a heading color.", "section": "colors" },
+			{ "name": "The Chalk Signature Rule", "body": "Use chalk pink in the logo, the header wordmark, the full homepage chalkboard illustration (including its pink details), and the splash <h1>. Treat the existing illustration as a brand mark. Do not extend the exception to other artwork, links, buttons, active states, status colors, body text, or other headings.", "section": "colors" },
 			{ "name": "The Two Voices Rule", "body": "Schibsted Grotesk speaks; Spline Sans Mono quotes code. No third family, no display font, no weight above 700.", "section": "typography" },
 			{ "name": "The Inscription Rule", "body": "Nothing floats above the stone. Dropdowns and dialogs may use Starlight's defaults, but authored surfaces never add shadows, glows, or blurs.", "section": "elevation" }
 		],
@@ -101,12 +103,13 @@
 			"Do keep every neutral inside the blue-gray ramp (#0a1520 → #ffffff family); quarry new values from it rather than inventing grays.",
 			"Do hold body text at AA contrast or better: Mist (#dce8f0) on Slate Ink, Slate Ink on white — never Weathered (#6a93ad) for body copy.",
 			"Do let Starlight's reading conventions stand; identity lives in tokens, type, and copy, not layout invention.",
-			"Do treat code blocks as first-class content — Spline Sans Mono, ramp-toned surfaces, AA contrast for syntax colors."
+			"Do treat code blocks as first-class content — Spline Sans Mono, ramp-toned surfaces, AA contrast for syntax colors.",
+			"Do keep chalk pink within the uses listed in the Chalk Signature Rule."
 		],
 		"donts": [
 			"Don't ship SaaS marketing gloss — gradient heroes, metric cards, testimonial walls. This includes gradient text via background-clip: text; the splash heading must be a single solid color.",
 			"Don't regress to dry auto-generated docs: every reference page keeps a guidance layer, not just API listings.",
-			"Don't add shadows, glows, glassmorphism, or a second accent hue anywhere.",
+			"Don't add shadows, glows, glassmorphism, or accent hues outside the Working Accent and Chalk Signature rules.",
 			"Don't use colored side-stripe borders (border-left > 1px) for callouts; Starlight asides are themed tonally instead.",
 			"Don't introduce a third font family or display type; two voices only."
 		]
