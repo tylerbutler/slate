@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Lifetime startup remains safe when its first caller dies.
+
+Slate records lifetime-service startup before acknowledging it. If the first caller dies or the service later fails, new opens cannot restart with empty reservation state. Supervisor startup failures now use the lifetime-unavailable error path, so table cleanup can still run. Concurrent startup no longer waits on the global startup lock."""
