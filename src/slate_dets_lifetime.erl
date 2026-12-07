@@ -177,10 +177,8 @@ fenced_pid(Name, Path) ->
             end
     end.
 
-canonical_filename(Filename) when is_binary(Filename) ->
-    slate_dets_ffi:canonicalize_path(unicode:characters_to_list(Filename));
 canonical_filename(Filename) ->
-    slate_dets_ffi:canonicalize_path(Filename).
+    slate_dets_ffi:canonicalize_open_path(Filename).
 
 complete(Token, Pid, State) ->
     {Opening, Openings} = maps:take(Token, State#state.openings),

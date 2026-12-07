@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Unrelated tables with invalid filenames no longer interrupt Slate opens.
+
+You can open and close Slate tables while foreign DETS tables report invalid or incomplete Unicode filenames. Slate preserves lifetime reservations for raw-byte filenames and reports malformed error paths with their original filenames and failure reasons."""
