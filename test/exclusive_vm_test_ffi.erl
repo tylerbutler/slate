@@ -526,9 +526,14 @@ start_vm() ->
 start_vm(Flags) ->
     Erl = erl_executable(),
     Ebin = filename:dirname(code:which(slate_exclusive_vm_fixture)),
+    %% Windows stdin can occupy a dirty-I/O scheduler while stdout must progress.
+    DirtyIo = case os:type() of
+        {win32, _} -> "2";
+        _ -> "1"
+    end,
     Port = open_port({spawn_executable, Erl},
         [binary, exit_status, use_stdio, stderr_to_stdout, {line, 65536},
-         {args, Flags ++ ["+S", "2:2", "+SDcpu", "1", "+SDio", "1",
+         {args, Flags ++ ["+S", "2:2", "+SDcpu", "1", "+SDio", DirtyIo,
                  "+A", "1", "-noshell", "-pa", Ebin,
                  filename:dirname(code:which('gleam@erlang@process')),
                  filename:dirname(code:which('gleam@result')),
