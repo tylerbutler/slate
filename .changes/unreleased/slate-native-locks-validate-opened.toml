@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Native locks validate opened files and preserve missing paths.
+
+Pathless native lock errors now use `None` in `FileErrorContext`. macOS validates the filesystem of the opened file, and Windows checks the opened filesystem and sidecar volume and file identity. Unsupported filesystems still fail closed."""
