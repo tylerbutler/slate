@@ -1316,7 +1316,10 @@ fn run_effect(effect: effect.Effect(message)) -> Result(message, Nil) {
     fn() { dynamic.nil() },
     fn(_, _) { Nil },
   )
-  process.receive(messages, 0)
+  case effect == effect.none() {
+    True -> process.receive(messages, 0)
+    False -> process.receive(messages, 5000)
+  }
 }
 
 fn with_store(run: fn(store.Store) -> Nil) -> Nil {
