@@ -170,15 +170,12 @@ fenced_pid(Name, Path) ->
             case dets:info(Name, filename) of
                 undefined -> Pid;
                 Filename ->
-                    case canonical_filename(Filename) of
+                    case slate_dets_ffi:canonicalize_open_path(Filename) of
                         Path -> Pid;
                         _OtherPath -> undefined
                     end
             end
     end.
-
-canonical_filename(Filename) ->
-    slate_dets_ffi:canonicalize_open_path(Filename).
 
 complete(Token, Pid, State) ->
     {Opening, Openings} = maps:take(Token, State#state.openings),

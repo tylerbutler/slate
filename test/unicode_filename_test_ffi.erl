@@ -1,51 +1,7 @@
 -module(unicode_filename_test_ffi).
 -export([translation_cases/0, rename_cases/0, exclusive_input_errors/0, encoded_error_cases/0,
          identity_checks/0, with_foreign_filename/2, registry_failure/0,
-         registry_failure_fixture/1, run/0]).
-
-%% Dependency-free, sequential check for environments without Gleam. The
-%% Gleam tests remain necessary to check the declared external return types.
-run() ->
-    true = identity_checks(),
-    Cases = translation_cases() ++ encoded_error_cases(),
-    lists:foreach(fun check_diagnostic/1, Cases),
-    lists:foreach(fun({{access_denied, {file_error_context, none, Detail}}, Detail}) ->
-        true = is_list(unicode:characters_to_list(Detail))
-    end, rename_cases()),
-    lists:foreach(fun({{unexpected_error, Detail}, Raw}) ->
-        true = binary:match(Detail, Raw) =/= nomatch,
-        true = is_list(unicode:characters_to_list(Detail))
-    end, exclusive_input_errors()),
-    lists:foreach(fun(Kind) ->
-        with_foreign_filename(Kind, fun(Path, Fence) ->
-            {ok, Table} = slate_dets_ffi:open_set(Path, no_repair),
-            {ok, nil} = slate_dets_ffi:insert(Table, {key, 42}),
-            {ok, nil} = slate_dets_ffi:close(Table),
-            close_lifetime_test_ffi:await_released(Path),
-            nil = Fence(),
-            {ok, Next} = slate_dets_ffi:open_set(Path, no_repair),
-            {ok, {key, 42}} = slate_dets_ffi:lookup(Next, key),
-            {ok, nil} = slate_dets_ffi:close(Next),
-            close_lifetime_test_ffi:await_released(Path)
-        end)
-    end, [invalid_binary, incomplete_binary, invalid_codepoint]),
-    Valid = <<"private/é_資料.dets"/utf8>>,
-    lists:foreach(fun({{Kind, {file_error_context, {some, Filename}, Detail}}, Code, Detail}) ->
-        Valid = Filename,
-        Code = atom_to_binary(Kind)
-    end, file_error_test_ffi:file_errors(Valid)),
-    {access_denied, {file_error_context, none,
-        <<"{file_error,{\"café.dets\",\"résumé.dets\"},eacces}"/utf8>>}} =
-        file_error_test_ffi:unicode_rename_error(),
-    io:format("unicode filename regressions passed (~p diagnostic cases)~n",
-              [length(Cases) + 10]),
-    nil.
-
-check_diagnostic({{unexpected_error, Detail}, Raw, Reason}) ->
-    true = is_binary(Detail),
-    true = binary:match(Detail, Raw) =/= nomatch,
-    true = binary:match(Detail, Reason) =/= nomatch,
-    true = is_list(unicode:characters_to_list(Detail)).
+         registry_failure_fixture/1]).
 
 translation_cases() ->
     [begin
