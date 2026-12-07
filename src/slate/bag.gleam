@@ -97,8 +97,10 @@ pub fn open_with(
 
 /// Open a DETS bag table with repair and access mode options.
 ///
-/// Use `ReadOnly` to open a table for reading only. Write operations
-/// on a read-only table will return `Error(AccessDenied(context))`.
+/// Use `ReadOnly` to open a table for reading only. Attempts to write
+/// return `Error(AccessDenied(context))`. The `insert_new` duplicate check
+/// takes precedence: an existing exact key-value pair returns
+/// `Error(KeyAlreadyPresent)` without attempting a write.
 ///
 /// ```gleam
 /// import gleam/dynamic/decode
@@ -373,6 +375,11 @@ pub fn insert_list(
 /// Returns `Error(KeyAlreadyPresent)` if the exact key-value pair is
 /// already in the table. Use `insert` when you do not need duplicate
 /// detection.
+///
+/// On a `ReadOnly` table, the duplicate check takes precedence over write
+/// access: an existing exact pair returns `Error(KeyAlreadyPresent)`.
+/// A new pair attempts a write and returns `Error(AccessDenied(context))`,
+/// even if its key exists with a different value.
 ///
 /// Keys and values are compared exactly, including nested terms. Atoms such
 /// as `'_'` and `'$1'` are literal data, not match patterns. Integer and float

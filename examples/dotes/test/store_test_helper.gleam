@@ -109,3 +109,7 @@ pub fn cli_command(arguments: List(String)) -> String
 
 @external(erlang, "entrypoint_test_ffi", "cli_outcomes")
 pub fn cli_outcomes(directory: String) -> Nil
+
+// Reuses the private-VM OS-stream harness for #156 output regressions.
+@external(erlang, "entrypoint_test_ffi", "cli_actual_output")
+pub fn cli_actual_output(directory: String) -> Nil

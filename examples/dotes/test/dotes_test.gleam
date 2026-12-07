@@ -11,15 +11,101 @@ import gleam/option.{Some}
 import gleam/string
 import lustre/effect
 import lustre/element
+import shore/key
 import simplifile
 import slate
 import slate/bag
 import slate/duplicate_bag
+import store_test_helper
 import terminal_render_test_helper
 import unitest
 
 pub fn main() -> Nil {
   unitest.main()
+}
+
+pub fn tui_terminal_controls_display_and_raw_drafts_test() -> Nil {
+  use client, _ <- store_test_helper.with_store
+  let raw = "\u{1b}]0;bad\u{7}\u{7f}\u{85} café"
+  let visible = "\\x1b]0;bad\\x07\\x7f\\x85 café"
+  let assert Ok(id) = store.create_note(client, raw, raw)
+  let assert Ok(Nil) = store.update_note(client, id, raw <> " body")
+  let assert Ok(True) = store.toggle_tag(client, id, raw)
+  let assert #(initial, [load]) = tui.init(client)
+  let #(loaded, _) = tui.update(initial, load())
+  let assert #(detail, [load_detail]) = tui.update(loaded, tui.GoToDetail(id))
+  let #(detail, _) = tui.update(detail, load_detail())
+  let #(editing, _) = tui.update(detail, tui.GoToEdit(id))
+  let #(tagging, _) = tui.update(detail, tui.TagChanged(raw))
+  let #(creating, _) = tui.update(loaded, tui.GoToCreate)
+  let #(creating, _) = tui.update(creating, tui.TitleChanged(raw))
+  let #(creating, _) = tui.update(creating, tui.BodyChanged(raw))
+  let #(deleting, _) = tui.update(detail, tui.AskDelete(id))
+  list.each(
+    [
+      loaded,
+      tui.Model(..loaded, selected_index: 1),
+      detail,
+      editing,
+      tagging,
+      creating,
+      deleting,
+      tui.Model(..detail, status: tui.Success(raw)),
+      tui.Model(..detail, status: tui.Failure(raw)),
+    ],
+    fn(model) {
+      let #(rendered, cleanup) =
+        terminal_render_test_helper.try_render(model, fn() { Nil })
+      let assert Ok(output) = rendered
+      assert terminal_render_test_helper.is_clean(cleanup)
+      assert string.contains(output, visible)
+      // Shore's own ANSI styling remains; note-supplied OSC and controls do not.
+      assert !string.contains(output, "\u{1b}]")
+      assert !string.contains(output, "\u{7}")
+      assert !string.contains(output, "\u{7f}")
+      assert !string.contains(output, "\u{85}")
+    },
+  )
+  assert editing.body_input == raw <> " body"
+  assert tagging.tag_input == raw
+  assert creating.title_input == raw
+  assert creating.body_input == raw
+  let #(edited, cleanup) =
+    terminal_render_test_helper.try_edit(creating, [
+      key.Tab,
+      key.End,
+      key.Char("!"),
+      key.Tab,
+      key.End,
+      key.Char("!"),
+    ])
+  let assert Ok(creating) = edited
+  assert terminal_render_test_helper.is_clean(cleanup)
+  assert creating.title_input == raw <> "!"
+  assert creating.body_input == raw <> "!"
+  let assert #(saving, [save]) = tui.update(creating, tui.SubmitCreate)
+  let assert tui.NoteCreated(_, Ok(created_id)) = save()
+  let assert Ok(created) = store.get_note(client, created_id)
+  assert created.title == raw <> "!"
+  assert created.body == raw <> "!"
+  assert saving.title_input == raw <> "!"
+  let #(edited, cleanup) =
+    terminal_render_test_helper.try_edit(editing, [
+      key.Tab,
+      key.End,
+      key.Char("!"),
+    ])
+  let assert Ok(editing) = edited
+  assert terminal_render_test_helper.is_clean(cleanup)
+  assert editing.body_input == raw <> " body!"
+  let assert #(saving, [save]) = tui.update(editing, tui.SubmitEdit(id))
+  assert save() == tui.NoteUpdated(saving.request, id, Ok(Nil))
+  let assert Ok(note) = store.get_note(client, id)
+  assert note.title == raw
+  assert note.body == raw <> " body!"
+  assert store.get_tags(client, id) == Ok([raw])
+  let assert Ok(history) = store.get_history(client, id)
+  assert list.any(history, fn(revision) { revision.body == raw })
 }
 
 pub fn tui_async_success_test() -> Nil {
