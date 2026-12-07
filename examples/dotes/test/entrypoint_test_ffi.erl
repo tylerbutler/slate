@@ -235,11 +235,7 @@ cli_actual_output(Directory) ->
              output_invalid_id],
     lists:foreach(fun(Case) ->
         Path = filename:absname(filename:join(Directory, atom_to_list(Case))),
-        cli_vm(Case, Path, fun(Status, Stdout, Stderr) ->
-            ExpectedStatus = expected_status(Case),
-            ExpectedStatus = Status,
-            {ok, Proof} = file:read_file(filename:join(Path, "cli-verified")),
-            {Case, _, _} = binary_to_term(Proof, [safe]),
+        cli_vm(Case, Path, fun(Stdout, Stderr) ->
             assert_safe_cli_stream(Stdout),
             assert_safe_cli_stream(Stderr),
             assert_actual_cli_output(Case, Stdout, Stderr)
@@ -337,11 +333,7 @@ cli_outcomes(Directory) ->
              legacy_edit, legacy_create, help, empty_list],
     lists:foreach(fun(Case) ->
         Path = filename:absname(filename:join(Directory, atom_to_list(Case))),
-        cli_vm(Case, Path, fun(Status, Stdout, Stderr) ->
-            ExpectedStatus = expected_status(Case),
-            ExpectedStatus = Status,
-            {ok, Proof} = file:read_file(filename:join(Path, "cli-verified")),
-            {Case, _, _} = binary_to_term(Proof, [safe]),
+        cli_vm(Case, Path, fun(Stdout, Stderr) ->
             assert_cli_output(Case, Stdout, Stderr)
         end)
     end, Cases),
@@ -433,7 +425,11 @@ cli_vm(Case, Directory, Check) ->
         {Status, Stdout, Stderr} =
             cli_vm_output(Port, [], [],
                           erlang:monotonic_time(millisecond) + 25000),
-        Check(Status, Stdout, Stderr)
+        ExpectedStatus = expected_status(Case),
+        ExpectedStatus = Status,
+        {ok, Proof} = file:read_file(filename:join(Path, "cli-verified")),
+        {Case, _, _} = binary_to_term(Proof, [safe]),
+        Check(Stdout, Stderr)
     after
         %% Covers collection failures and assertions as well as successful halt.
         %% A failed confirmation raises before deletion, preserving sidecars.

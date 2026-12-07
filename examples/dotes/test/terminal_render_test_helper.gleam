@@ -88,8 +88,7 @@ pub fn try_edit(
   let edited = {
     use _ <- result.try(rendered)
     updated
-    |> list.reverse
-    |> list.first
+    |> list.last
     |> result.map_error(fn(_) { RenderError(Some(MissingEdit), []) })
   }
   #(edited, cleanup)
