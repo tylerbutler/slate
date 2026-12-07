@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 rustler = { version = "0.38", features = ["nif_version_2_17"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

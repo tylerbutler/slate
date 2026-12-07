@@ -18,7 +18,6 @@
 ////
 
 import gleam/dynamic/decode.{type Decoder, type Dynamic}
-
 import gleam/result
 import slate.{type AccessMode, type DetsError, type RepairPolicy, AutoRepair}
 import slate/exclusive
@@ -267,13 +266,6 @@ pub fn with_exclusive_table(
 
 // ── Read ────────────────────────────────────────────────────────────────
 
-@external(erlang, "slate_dets_ffi", "open_exclusive_set")
-fn ffi_open_exclusive(
-  path: String,
-  repair: RepairPolicy,
-  access: AccessMode,
-) -> Result(TableReference, DetsError)
-
 /// Look up the value for a key.
 ///
 /// Returns `Error(NotFound)` if the key does not exist.
@@ -483,6 +475,15 @@ pub fn info(table: Set(k, v)) -> Result(slate.TableInfo, DetsError) {
   ffi_info(table.reference)
 }
 
+fn ffi_error_to_update_counter_error(
+  error: UpdateCounterFfiError,
+) -> UpdateCounterError {
+  case error {
+    FfiCounterValueNotInteger -> CounterValueNotInteger
+    FfiTableError(error) -> TableError(error)
+  }
+}
+
 // ── FFI bindings ────────────────────────────────────────────────────────
 
 @external(erlang, "slate_dets_ffi", "open_set")
@@ -493,6 +494,13 @@ fn ffi_open_set(
 
 @external(erlang, "slate_dets_ffi", "open_set_with_access")
 fn ffi_open_set_with_access(
+  path: String,
+  repair: RepairPolicy,
+  access: AccessMode,
+) -> Result(TableReference, DetsError)
+
+@external(erlang, "slate_dets_ffi", "open_exclusive_set")
+fn ffi_open_exclusive(
   path: String,
   repair: RepairPolicy,
   access: AccessMode,
@@ -559,15 +567,6 @@ fn ffi_delete_object(
   reference: TableReference,
   object: #(k, v),
 ) -> Result(Nil, DetsError)
-
-fn ffi_error_to_update_counter_error(
-  error: UpdateCounterFfiError,
-) -> UpdateCounterError {
-  case error {
-    FfiCounterValueNotInteger -> CounterValueNotInteger
-    FfiTableError(error) -> TableError(error)
-  }
-}
 
 @external(erlang, "slate_dets_ffi", "delete_all")
 fn ffi_delete_all(reference: TableReference) -> Result(Nil, DetsError)
