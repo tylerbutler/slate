@@ -208,16 +208,11 @@ pub fn exclusive_session_retry_acquires_original_target_test() -> Nil {
   assert result == Ok(original)
 }
 
-pub fn exclusive_session_capture_preserves_absolute_target_test() -> Nil {
-  with_capture_symlink(fn(_, target) {
-    assert capture_path(target) == Ok(target)
-  })
-}
-
 pub fn exclusive_session_capture_preserves_symlink_parent_test() -> Nil {
   with_capture_symlink(fn(path, _) {
     let assert Ok(Nil) = ensure_native_loaded()
     let assert Ok(target) = native_resolve(path)
+    assert capture_path(target) == Ok(target)
     let assert Ok(captured) = capture_path(path)
     assert string.ends_with(captured, "/link/../cache.dets")
     assert native_resolve(captured) == Ok(target)

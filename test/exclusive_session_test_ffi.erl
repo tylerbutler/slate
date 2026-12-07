@@ -93,8 +93,8 @@ await_value(Pid, Monitor) ->
     end.
 
 unpack_outcome({waiting_outcome, {returned, Value}}) -> Value;
-unpack_outcome({waiting_outcome, {raised, Class, Reason, Stack}}) ->
-    erlang:raise(Class, Reason, Stack);
+unpack_outcome({waiting_outcome, {raised, _, _, _} = Raised}) ->
+    restore_outcome(Raised);
 unpack_outcome(Reason) -> error({waiting_process_failed, Reason}).
 
 waiting_scope(Release, Callback, B, Holder) ->

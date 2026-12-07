@@ -21,7 +21,7 @@ capture_path(Path) when is_binary(Path) ->
     end.
 
 capture_relative(relative, Path, Cwd) ->
-    {ok, anchor(Cwd, Path)};
+    {ok, anchor(Cwd, Path, element(1, os:type()) =:= win32)};
 capture_relative(volumerelative, Path, Cwd) ->
     capture_volume_path(Path, Cwd).
 
@@ -43,13 +43,13 @@ capture_volume_relative(<<Drive, $:, Rest/binary>> = Path, Cwd, _Root)
     %% absname fallback, a failed drive cwd lookup is an explicit OS failure.
     case Cwd of
         <<Current, $:, _/binary>> when (Current bor 32) =:= (Drive bor 32) ->
-            {ok, windows_anchor(Cwd, Rest)};
+            {ok, anchor(Cwd, Rest, true)};
         _ ->
             case file:get_cwd([Drive, $:]) of
                 {ok, DriveCwd} ->
                     Binary = cwd_binary(DriveCwd),
                     case windows_root(Binary) of
-                        {ok, _} -> {ok, windows_anchor(Binary, Rest)};
+                        {ok, _} -> {ok, anchor(Binary, Rest, true)};
                         error -> cwd_error(Path, {unsupported_windows_cwd, Binary})
                     end;
                 {error, Reason} -> cwd_error(Path, Reason)
@@ -82,20 +82,10 @@ windows_root(Cwd) ->
         _ -> error
     end.
 
-windows_anchor(Cwd, Path) ->
-    case binary:last(Cwd) of
-        Sep when Sep =:= $/; Sep =:= $\\ -> <<Cwd/binary, Path/binary>>;
-        _ -> <<Cwd/binary, $/, Path/binary>>
-    end.
-
-anchor(Cwd, Path) ->
+anchor(Cwd, Path, Windows) ->
     case binary:last(Cwd) of
         $/ -> <<Cwd/binary, Path/binary>>;
-        $\\ ->
-            case os:type() of
-                {win32, _} -> <<Cwd/binary, Path/binary>>;
-                _ -> <<Cwd/binary, $/, Path/binary>>
-            end;
+        $\\ when Windows =:= true -> <<Cwd/binary, Path/binary>>;
         _ -> <<Cwd/binary, $/, Path/binary>>
     end.
 
