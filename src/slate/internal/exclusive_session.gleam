@@ -382,61 +382,134 @@ fn owned(
   case owner_selector(context.owner_monitor) |> process.selector_receive(0) {
     Ok(reason) -> owner_cleanup(context.path, release(token), reason)
     Error(Nil) -> {
-      let opened = case existing_table(context.path, all_tables()) {
-        Error(error) -> Error(error)
-        Ok(True) ->
-          Error(
-            slate.AlreadyOpen(slate.FileErrorContext(
-              Some(context.path),
-              "incompatible_arguments",
-            )),
+      // This phase cannot have opened our table. Even an unexpected inspection
+      // exception can therefore release the token before reporting failure.
+      case capture(fn() { existing_table(context.path, all_tables()) }) {
+        Raised(_, metadata) ->
+          reply_open_error(
+            context,
+            failure_error(
+              exclusive.OpenFailure(exception_error(metadata)),
+              release(token),
+            ),
           )
-        Ok(False) -> open(context.path)
-      }
-      case opened {
-        Error(error) ->
+        Returned(Error(error)) ->
           reply_open_error(
             context,
             failure_error(exclusive.OpenFailure(error), release(token)),
           )
-        Ok(table) -> {
-          let table_process = table_pid(table)
-          let table_monitor = process.monitor(table_process)
-          case
-            owner_selector(context.owner_monitor) |> process.selector_receive(0)
-          {
-            Ok(reason) ->
-              owner_cleanup(
-                context.path,
-                cleanup(table, table_process, table_monitor, token),
-                reason,
-              )
-            Error(Nil) -> {
-              process.send(context.caller.opened, Ok(table))
-              case await(context.channels.finish, context.owner_monitor) {
-                Stopped(reason) ->
-                  owner_cleanup(
-                    context.path,
-                    cleanup(table, table_process, table_monitor, token),
-                    reason,
-                  )
-                Message(completion) -> {
-                  let reply =
-                    finalize(
-                      primary(completion),
-                      cleanup(table, table_process, table_monitor, token),
-                    )
-                  case completion, reply {
-                    Threw(metadata), Error(error) ->
-                      log_exception_cleanup(context.path, error, metadata)
-                    Threw(_), Ok(Nil) | Succeeded, _ | Failed(_), _ -> Nil
-                  }
-                  process.send(context.caller.finished, reply)
-                  delivery(context, reply)
-                }
-              }
-            }
+        Returned(Ok(True)) ->
+          reply_open_error(
+            context,
+            failure_error(
+              exclusive.OpenFailure(
+                slate.AlreadyOpen(slate.FileErrorContext(
+                  Some(context.path),
+                  "incompatible_arguments",
+                )),
+              ),
+              release(token),
+            ),
+          )
+        Returned(Ok(False)) -> open_owned(context, token, open)
+      }
+    }
+  }
+}
+
+fn open_owned(
+  context: GuardianContext,
+  token: LockToken,
+  open: fn(String) -> Result(TableHandle, DetsError),
+) -> Nil {
+  case capture(fn() { open(context.path) }) {
+    Raised(_, metadata) ->
+      // The opener may already have created a writer, but returned no handle.
+      // Do not infer rollback from an exception or an absent DETS name.
+      reply_open_error(
+        context,
+        failure_error(exclusive.OpenFailure(exception_error(metadata)), [
+          unconfirmed_closure(),
+        ]),
+      )
+    Returned(Error(error)) ->
+      reply_open_error(
+        context,
+        failure_error(exclusive.OpenFailure(error), release(token)),
+      )
+    Returned(Ok(table)) ->
+      case capture(fn() { table_pid(table) }) {
+        Raised(_, metadata) ->
+          unmonitored_table(context, table, exception_error(metadata))
+        Returned(Error(error)) -> unmonitored_table(context, table, error)
+        Returned(Ok(table_process)) ->
+          run_owned_table(context, table, table_process, token)
+      }
+  }
+}
+
+fn unconfirmed_closure() -> CleanupFailure {
+  exclusive.CloseFailure(slate.UnexpectedError(
+    "exclusive_table_closure_unconfirmed",
+  ))
+}
+
+fn unmonitored_table(
+  context: GuardianContext,
+  table: TableHandle,
+  error: DetsError,
+) -> Nil {
+  // Best effort to stop our own writer, but without its original PID we cannot
+  // prove shutdown. Even a successful close must retain the native token.
+  let failures = case capture(fn() { close(table) }) {
+    Returned(Ok(Nil)) -> [unconfirmed_closure()]
+    Returned(Error(error)) -> [exclusive.CloseFailure(error)]
+    Raised(_, metadata) -> [
+      exclusive.CloseFailure(exception_error(metadata)),
+    ]
+  }
+  reply_open_error(
+    context,
+    failure_error(exclusive.OpenFailure(error), failures),
+  )
+}
+
+fn run_owned_table(
+  context: GuardianContext,
+  table: TableHandle,
+  table_process: Pid,
+  token: LockToken,
+) -> Nil {
+  let table_monitor = process.monitor(table_process)
+  case owner_selector(context.owner_monitor) |> process.selector_receive(0) {
+    Ok(reason) ->
+      owner_cleanup(
+        context.path,
+        cleanup(table, table_process, table_monitor, token),
+        reason,
+      )
+    Error(Nil) -> {
+      process.send(context.caller.opened, Ok(table))
+      case await(context.channels.finish, context.owner_monitor) {
+        Stopped(reason) ->
+          owner_cleanup(
+            context.path,
+            cleanup(table, table_process, table_monitor, token),
+            reason,
+          )
+        Message(completion) -> {
+          let reply =
+            finalize(
+              primary(completion),
+              cleanup(table, table_process, table_monitor, token),
+            )
+          case completion, reply {
+            Threw(metadata), Error(error) ->
+              log_exception_cleanup(context.path, error, metadata)
+            Threw(_), Ok(Nil) | Succeeded, _ | Failed(_), _ -> Nil
           }
+          process.send(context.caller.finished, reply)
+          delivery(context, reply)
         }
       }
     }
@@ -449,14 +522,22 @@ fn cleanup(
   table_monitor: Monitor,
   token: LockToken,
 ) -> List(CleanupFailure) {
-  case close(table) {
-    Error(error) -> {
+  case capture(fn() { close(table) }) {
+    Raised(_, metadata) -> {
+      process.demonitor_process(table_monitor)
+      [exclusive.CloseFailure(exception_error(metadata))]
+    }
+    Returned(Error(error)) -> {
       process.demonitor_process(table_monitor)
       [exclusive.CloseFailure(error)]
     }
-    Ok(Nil) ->
-      case still_open(table, table_process) {
-        True -> {
+    Returned(Ok(Nil)) ->
+      case capture(fn() { still_open(table, table_process) }) {
+        Raised(_, metadata) -> {
+          process.demonitor_process(table_monitor)
+          [exclusive.CloseFailure(exception_error(metadata))]
+        }
+        Returned(True) -> {
           process.demonitor_process(table_monitor)
           [
             exclusive.CloseFailure(slate.UnexpectedError(
@@ -464,7 +545,7 @@ fn cleanup(
             )),
           ]
         }
-        False -> {
+        Returned(False) -> {
           // Never release on close's return alone. DOWN confirms the server
           // can no longer write. No timeout: uncertainty quarantines the lock.
           let _reason =
@@ -483,7 +564,10 @@ fn existing_table(
     [] -> Ok(False)
     [table, ..rest] ->
       case table_filename(table) {
-        Error(Nil) -> existing_table(path, rest)
+        // Recorded filenames cannot establish live writer identity when
+        // inspection fails. Even stat-able replacement names may be unrelated
+        // to the open fd, so never bypass an uncertain writer.
+        Error(error) -> Error(error)
         Ok(filename) ->
           case resolve_path(filename) {
             Ok(canonical_path) if canonical_path == path -> Ok(True)
@@ -568,10 +652,13 @@ fn close(table: TableHandle) -> Result(Nil, DetsError)
 fn all_tables() -> List(TableName)
 
 @external(erlang, "slate_exclusive_table_ffi", "table_filename")
-fn table_filename(table: TableName) -> Result(String, Nil)
+fn table_filename(table: TableName) -> Result(String, DetsError)
 
 @external(erlang, "slate_exclusive_table_ffi", "table_pid")
-fn table_pid(table: TableHandle) -> Pid
+fn table_pid(table: TableHandle) -> Result(Pid, DetsError)
+
+@external(erlang, "slate_exclusive_table_ffi", "exception_error")
+fn exception_error(metadata: ExceptionMetadata) -> DetsError
 
 @external(erlang, "slate_exclusive_table_ffi", "still_open")
 fn still_open(table: TableHandle, pid: Pid) -> Bool
