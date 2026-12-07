@@ -124,7 +124,11 @@ Follow one note through its life to see how the tables work together. `create`
 takes a new ID from the counter and stores the body under it. A later `save`
 moves the old body into the history and stores the new one. `tag` adds or
 removes one tag in the bag. `delete` removes the note's tags and history, then
-the note itself.
+the note itself. Dotes preserves old bodies in the duplicate bag, but returns
+history without a chronological or edit-order guarantee. Revision timestamps
+have second precision, so edits within the same second can share a timestamp.
+Sorting by timestamp cannot recover the order of those edits. An edit-order
+guarantee would require a separate ordering key.
 
 ### slate API coverage
 
