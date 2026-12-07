@@ -131,9 +131,14 @@ pub fn open_with_access(
   |> result.map(fn(reference) { Set(reference:, key_decoder:, value_decoder:) })
 }
 
-/// Close the table, flushing all pending writes to disk.
+/// Release this opener's reference to the table.
 ///
-/// The table handle must not be used after closing.
+/// The final close flushes all pending writes to disk. If another opener
+/// remains, a successful close does not guarantee a flush. Call `sync` and
+/// handle its result before closing if you need a flush before leaving
+/// your scope.
+///
+/// Do not use this table handle after closing.
 pub fn close(table: Set(k, v)) -> Result(Nil, DetsError) {
   ffi_close(table.reference)
 }
@@ -142,7 +147,8 @@ pub fn close(table: Set(k, v)) -> Result(Nil, DetsError) {
 ///
 /// By default, DETS saves the table after three minutes without table access.
 /// Call `sync` and handle its result when you need to write pending updates
-/// to disk before continuing.
+/// to disk before continuing. This also applies before `close` or before
+/// returning from a `with_table` callback if another opener remains.
 pub fn sync(table: Set(k, v)) -> Result(Nil, DetsError) {
   ffi_sync(table.reference)
 }
@@ -159,6 +165,11 @@ pub fn sync(table: Set(k, v)) -> Result(Nil, DetsError) {
 /// fails after a successful callback, returns the close error. If both fail,
 /// returns the callback error. If the callback raises, attempts close before
 /// re-raising the original exception.
+///
+/// Cleanup closes only this opener's reference. The final close flushes
+/// pending writes to disk. If another opener remains and you need a flush
+/// before leaving the callback, call `sync` and handle its result before
+/// returning.
 ///
 /// Keep the table handle within the callback; do not use it after cleanup.
 /// This cannot guarantee cleanup if the process is killed.
