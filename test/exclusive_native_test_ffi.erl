@@ -1,5 +1,42 @@
 -module(exclusive_native_test_ffi).
--export([owner_death/0, unsafe_sidecars/0, unsupported_filesystem/0, os_failures/0]).
+-export([owner_death/0, unsafe_sidecars/0, unsupported_filesystem/0, os_failures/0,
+         loader_fast_path/0]).
+
+loader_fast_path() ->
+    {ok, nil} = slate_lock_nif:ensure_loaded(),
+    true = slate_lock_nif:loaded(),
+    Parent = self(),
+    Collector = spawn(fun() -> loader_calls(Parent, [], undefined) end),
+    Functions = [{slate_lock_nif, target, 0}, {code, priv_dir, 1},
+                 {erlang, load_nif, 2}],
+    try
+        [erlang:trace_pattern(MFA, true, [local]) || MFA <- Functions],
+        erlang:trace(self(), true, [call, {tracer, Collector}]),
+        [{ok, nil} = slate_lock_nif:ensure_loaded() || _ <- lists:seq(1, 100)],
+        erlang:trace(self(), false, [call]),
+        Collector ! finish,
+        receive
+            {loader_calls, Collector, []} ->
+                io:format("100 warm ensure_loaded calls: target=0 priv_dir=0 load_nif=0~n"),
+                nil;
+            {loader_calls, Collector, Calls} -> error({repeated_native_load, Calls})
+        after 5000 -> error(loader_trace_timeout)
+        end
+    after
+        erlang:trace(self(), false, [call]),
+        [erlang:trace_pattern(MFA, false, [local]) || MFA <- Functions],
+        exit(Collector, kill)
+    end.
+
+loader_calls(Parent, Calls, Barrier) ->
+    receive
+        {trace, Parent, call, Call} ->
+            loader_calls(Parent, [Call | Calls], Barrier);
+        finish ->
+            loader_calls(Parent, Calls, erlang:trace_delivered(Parent));
+        {trace_delivered, Parent, Barrier} ->
+            Parent ! {loader_calls, self(), Calls}
+    end.
 
 owner_death() ->
     {ok, nil} = slate_lock_nif:ensure_loaded(),

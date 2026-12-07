@@ -6,7 +6,8 @@
 %% Borrow the store; return the observed fixture title ("one" in with_store).
 %% Raw wire assertions are deliberately Erlang, as requested for this helper.
 guarded_requests(Store) ->
-    {ok, [{_, {note, Title, _, _}}]} = 'dotes@store':list_notes(Store),
+    {ok, {note_listing, [{_, {note, Title, _, _}}], []}} =
+        'dotes@store':list_notes(Store),
     true = is_binary(Title) andalso byte_size(Title) > 0,
     Parent = self(),
     Reference = make_ref(),
@@ -108,15 +109,32 @@ guarded_exchange(Port, Path, Host, Origin, Allowed, Title) ->
                 {_, _} = binary:match(Lower, <<"upgrade: websocket\r\n">>),
                 {_, _} = binary:match(Lower, <<"connection: upgrade\r\n">>),
                 {_, _} = binary:match(Headers, <<"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=">>),
-                {Payload, _} = guarded_frame(Client, Rest, Deadline),
-                %% Lustre's first text frame is Mount(kind: 0), not a later patch.
+                {Payload, Tail} = guarded_frame(Client, Rest, Deadline),
+                %% Require Mount first. Async initial loading may put the note
+                %% in a later Reconcile(kind: 1) patch, not the initial VDOM.
                 %% json is part of the repository's supported OTP 27 stdlib.
                 #{<<"kind">> := 0, <<"vdom">> := Vdom} = json:decode(Payload),
-                true = guarded_contains_title(Vdom, Title),
-                ok
+                case guarded_contains_title(Vdom, Title) of
+                    true -> ok;
+                    false -> guarded_patch_title(Client, Tail, Deadline, Title)
+                end
         end
     after
         gen_tcp:close(Client)
+    end.
+
+guarded_patch_title(Client, Buffer, Deadline, Title) ->
+    %% Check even when a whole frame is already buffered: repeated empty
+    %% patches must not extend the original handshake/read deadline.
+    _ = remaining(Deadline),
+    {Payload, Rest} = guarded_frame(Client, Buffer, Deadline),
+    %% Lustre 5.6 transport.reconcile_to_json encodes the changed VDOM under
+    %% "patch"; inserted/replaced nodes and text changes carry the actual title.
+    #{<<"kind">> := 1, <<"patch">> := Patch} = json:decode(Payload),
+    true = is_map(Patch),
+    case guarded_contains_title(Patch, Title) of
+        true -> ok;
+        false -> guarded_patch_title(Client, Rest, Deadline, Title)
     end.
 
 guarded_contains_title(Title, Title) -> true;

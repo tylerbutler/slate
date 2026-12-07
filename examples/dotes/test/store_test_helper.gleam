@@ -1,7 +1,11 @@
 import dotes/store
+import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import simplifile
+import slate/bag
+import slate/duplicate_bag
+import slate/set
 
 pub type Fault {
   CleanupFailures
@@ -31,6 +35,34 @@ pub fn with_store(run: fn(store.Store, String) -> Nil) -> Nil {
   let assert Ok(client) = store.open_in(path)
   run(client, path)
   let assert Ok(Nil) = store.close(client)
+  let assert Ok(Nil) = simplifile.delete(path)
+  Nil
+}
+
+pub fn with_malformed_note(run: fn(store.Store, String) -> Nil) -> Nil {
+  let path = directory()
+  let assert Ok(client) = store.open_in(path)
+  let assert Ok(1) =
+    store.create_note(client, "readable title", "readable body")
+  let assert Ok(2) = store.create_note(client, "damaged", "old body")
+  let assert Ok(Nil) = store.update_note(client, 2, "new body")
+  let assert Ok(True) = store.toggle_tag(client, 2, "tag")
+  let assert Ok(Nil) = store.close(client)
+  let assert Ok(notes) =
+    set.open(path <> "/notes.dets", decode.int, decode.string)
+  let assert Ok(Nil) = set.insert(notes, 2, "private malformed note")
+  let assert Ok(Nil) = set.close(notes)
+  let assert Ok(tags) = bag.open(path <> "/tags.dets", decode.int, decode.int)
+  let assert Ok(Nil) = bag.insert(tags, 2, 42)
+  let assert Ok(Nil) = bag.close(tags)
+  let assert Ok(history) =
+    duplicate_bag.open(path <> "/history.dets", decode.int, decode.string)
+  let assert Ok(Nil) = duplicate_bag.insert(history, 2, "malformed revision")
+  let assert Ok(Nil) = duplicate_bag.close(history)
+  let assert Ok(client) = store.open_in(path)
+  run(client, path)
+  let assert Ok(Nil) = store.close(client)
+  assert_no_protocol_leaks()
   let assert Ok(Nil) = simplifile.delete(path)
   Nil
 }

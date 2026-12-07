@@ -2,7 +2,21 @@
 -export([table_filename/1, table_pid/1, still_open/2, lock_error_detail/1,
          exit_detail/1, log_guardian_stopped/2, log_owner_cleanup/3,
          log_undelivered/3, log_exception_cleanup/3, capture_path/1,
-         capture_volume_path/2, exception_error/1]).
+         capture_volume_path/2, exception_error/1, validate_filename/1]).
+
+%% Call after cwd capture, before spawning the guardian or loading native code.
+%% Native locking uses UTF-8 bytes, but DETS receives Unicode character lists.
+%% On Unix +fnl those lists are encoded as Latin-1, naming a different file.
+%% Reject even ASCII: a symlink can resolve to a non-ASCII canonical target.
+%% gleam_erlang has no typed API for the VM's native filename encoding.
+validate_filename(Path) when is_binary(Path) ->
+    case {os:type(), file:native_name_encoding()} of
+        {{unix, _}, latin1} ->
+            {error, {unsupported_platform,
+                     <<"Exclusive sessions require UTF-8 native filename encoding "
+                       "on Unix; native filename encoding is latin1 (+fnl).">>}};
+        _ -> {ok, Path}
+    end.
 
 %% Capture the invocation directory, not the native lock's canonical identity.
 %% filepath requires Unicode and has no cwd capture API. filename:absname/2
