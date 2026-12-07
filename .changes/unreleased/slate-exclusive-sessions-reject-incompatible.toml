@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Exclusive sessions reject incompatible Unix filename modes.
+
+Unix VMs using Latin-1 filename encoding now return AcquisitionFailed(UnsupportedPlatform) before taking a lock or opening DETS. Start the VM with +fnu to use exclusive sessions. This prevents a lock on one filename from protecting a different DETS file; ordinary opens are unchanged."""

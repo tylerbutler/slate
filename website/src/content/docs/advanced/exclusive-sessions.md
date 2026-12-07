@@ -192,6 +192,13 @@ For a new file, the parent must exist. Relative, absolute, and supported
 filesystem aliases use the same sidecar. Slate checks identity again under
 ownership before opening DETS.
 
+Unix exclusive sessions require UTF-8 VM filename encoding. Start the VM with
+`+fnu` if needed. Latin-1 mode (`+fnl`) returns
+`AcquisitionFailed(UnsupportedPlatform(detail))` before taking a lock or opening
+DETS, for both read-only and read-write sessions. This restriction also applies
+to ASCII paths: a symlink can resolve to a non-ASCII filename. Ordinary opens
+are unchanged.
+
 Existing data files must have one hard link. Slate rejects hard-linked data
 files, dangling symlinks, and symlinked, hard-linked, or non-regular sidecars.
 On Linux, Slate also rejects individual file mount points for data files and

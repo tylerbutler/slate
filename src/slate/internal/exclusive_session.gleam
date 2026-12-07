@@ -111,6 +111,9 @@ pub fn with_table(
   use path <- result.try(
     capture_path(path) |> result.map_error(exclusive.AcquisitionFailed),
   )
+  use path <- result.try(
+    validate_filename(path) |> result.map_error(exclusive.AcquisitionFailed),
+  )
   let caller =
     Caller(process.new_subject(), process.new_subject(), process.new_subject())
   let owner = process.self()
@@ -560,6 +563,9 @@ fn resolve_path(path: String) -> Result(String, LockError)
 
 @external(erlang, "slate_exclusive_table_ffi", "capture_path")
 fn capture_path(path: String) -> Result(String, LockError)
+
+@external(erlang, "slate_exclusive_table_ffi", "validate_filename")
+fn validate_filename(path: String) -> Result(String, LockError)
 
 @external(erlang, "slate_dets_ffi", "close")
 fn close(table: TableHandle) -> Result(Nil, DetsError)
