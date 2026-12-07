@@ -40,6 +40,7 @@ pub type Model {
     pending_action: Option(Message),
     screen: Screen,
     notes: List(#(Int, Note)),
+    listing_warning: Option(String),
     selected_index: Int,
     detail_note: Result(Note, Nil),
     detail_tags: Result(List(String), store.Error),
@@ -55,7 +56,7 @@ pub type Model {
 /// Input events and note-specific command results.
 pub type Message {
   // Async results
-  NotesLoaded(request.Id, Result(List(#(Int, Note)), String))
+  NotesLoaded(request.Id, Result(store.NoteListing, String))
   NoteDetailLoaded(request.Id, Int, Result(store.Detail, String))
   NoteCreated(request.Id, Result(Int, String))
   NoteUpdated(request.Id, Int, Result(Nil, String))
@@ -119,6 +120,7 @@ pub fn init(store: Store) -> #(Model, List(fn() -> Message)) {
       pending_action: None,
       screen: NoteList,
       notes: [],
+      listing_warning: None,
       selected_index: 0,
       detail_note: Error(Nil),
       detail_tags: Ok([]),
@@ -318,9 +320,17 @@ fn update_current(
 ) -> #(Model, List(fn() -> Message)) {
   case message {
     // Data loaded
-    NotesLoaded(_, Ok(notes)) -> {
-      let index = clamp_index(model.selected_index, notes)
-      #(Model(..model, notes: notes, selected_index: index), [])
+    NotesLoaded(_, Ok(listing)) -> {
+      let index = clamp_index(model.selected_index, listing.notes)
+      #(
+        Model(
+          ..model,
+          notes: listing.notes,
+          listing_warning: store.listing_warning(listing),
+          selected_index: index,
+        ),
+        [],
+      )
     }
     NotesLoaded(_, Error(error_message)) -> #(
       Model(..model, status: Failure(error_message)),
@@ -567,9 +577,10 @@ pub fn view(model: Model) -> shore.Node(Message) {
 }
 
 fn view_list(model: Model) -> shore.Node(Message) {
-  let content = case model.notes {
-    [] -> [ui.text("No notes yet. Press [n] to create one.")]
-    notes ->
+  let content = case model.notes, model.listing_warning {
+    [], None -> [ui.text("No notes yet. Press [n] to create one.")]
+    [], Some(_) -> [ui.text("No readable notes.")]
+    notes, _ ->
       list.index_map(notes, fn(pair, index) {
         let #(id, note) = pair
         let prefix = case index == model.selected_index {
@@ -591,6 +602,10 @@ fn view_list(model: Model) -> shore.Node(Message) {
         }
       })
   }
+  let warnings = case model.listing_warning {
+    None -> []
+    Some(warning) -> [ui.text(terminal_text.escape(warning))]
+  }
 
   let selected_id = get_selected_id(model)
 
@@ -607,6 +622,7 @@ fn view_list(model: Model) -> shore.Node(Message) {
   let children =
     list.flatten([
       content,
+      warnings,
       [ui.hr(), action_buttons, view_exit_hint(), view_status(model)],
       [ui.keybind(key.Up, SelectUp), ui.keybind(key.Down, SelectDown)],
     ])

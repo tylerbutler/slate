@@ -7,7 +7,7 @@ import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
 import gleam/list
-import gleam/option.{Some}
+import gleam/option.{None, Some}
 import gleam/string
 import lustre/effect
 import lustre/element
@@ -22,6 +22,75 @@ import unitest
 
 pub fn main() -> Nil {
   unitest.main()
+}
+
+pub fn tui_partial_listing_and_malformed_delete_test() -> Nil {
+  use client, _ <- store_test_helper.with_malformed_note
+  let assert #(initial, [load]) = tui.init(client)
+  let #(loaded, _) = tui.update(initial, load())
+  let assert [#(1, _)] = loaded.notes
+  let assert Some(warning) = loaded.listing_warning
+  let output = terminal_render_test_helper.render(loaded)
+  assert string.contains(output, "readable title")
+  assert string.contains(output, "Malformed note records: 1.")
+  assert !string.contains(output, "private malformed note")
+  let #(deleting, _) = tui.update(loaded, tui.AskDelete(1))
+  let assert #(pending, [delete]) =
+    tui.update(deleting, tui.ConfirmDeleteNote(1))
+  let assert #(deleted, [refresh]) = tui.update(pending, delete())
+  let #(only_malformed, _) = tui.update(deleted, refresh())
+  assert only_malformed.notes == []
+  assert only_malformed.listing_warning == Some(warning)
+  assert only_malformed.status == tui.Success("Note deleted")
+  let output = terminal_render_test_helper.render(only_malformed)
+  assert string.contains(output, "No readable notes.")
+  assert !string.contains(output, "No notes yet.")
+  let #(deleting, _) = tui.update(only_malformed, tui.AskDelete(2))
+  let assert #(pending, [delete]) =
+    tui.update(deleting, tui.ConfirmDeleteNote(2))
+  let assert #(deleted, [refresh]) = tui.update(pending, delete())
+  let #(empty, _) = tui.update(deleted, refresh())
+  assert empty.notes == []
+  assert empty.listing_warning == None
+  assert string.contains(
+    terminal_render_test_helper.render(empty),
+    "No notes yet.",
+  )
+}
+
+pub fn web_partial_listing_and_malformed_delete_test() -> Nil {
+  use client, _ <- store_test_helper.with_malformed_note
+  let #(initial, load) = web.init(client)
+  let assert Ok(completion) = run_effect(load)
+  let #(loaded, _) = web.update(initial, completion)
+  let assert [#(1, _)] = loaded.notes
+  let assert Some(warning) = loaded.listing_warning
+  let output = web.view(loaded) |> element.to_string
+  assert string.contains(output, "readable title")
+  assert string.contains(output, "Malformed note records: 1.")
+  assert string.contains(output, "role=\"alert\"")
+  assert !string.contains(output, "private malformed note")
+  let #(deleting, _) = web.update(loaded, web.AskDelete(1))
+  let #(pending, delete) = web.update(deleting, web.ConfirmDeleteNote(1))
+  let assert Ok(completion) = run_effect(delete)
+  let #(deleted, refresh) = web.update(pending, completion)
+  let assert Ok(completion) = run_effect(refresh)
+  let #(only_malformed, _) = web.update(deleted, completion)
+  assert only_malformed.notes == []
+  assert only_malformed.listing_warning == Some(warning)
+  assert only_malformed.status == web.Success("Note deleted")
+  let output = web.view(only_malformed) |> element.to_string
+  assert string.contains(output, "No readable notes.")
+  assert !string.contains(output, "No notes yet.")
+  let #(deleting, _) = web.update(only_malformed, web.AskDelete(2))
+  let #(pending, delete) = web.update(deleting, web.ConfirmDeleteNote(2))
+  let assert Ok(completion) = run_effect(delete)
+  let #(deleted, refresh) = web.update(pending, completion)
+  let assert Ok(completion) = run_effect(refresh)
+  let #(empty, _) = web.update(deleted, completion)
+  assert empty.notes == []
+  assert empty.listing_warning == None
+  assert string.contains(web.view(empty) |> element.to_string, "No notes yet.")
 }
 
 pub fn tui_delete_failure_status_render_test() -> Nil {
@@ -213,7 +282,7 @@ pub fn tui_late_completions_test() -> Nil {
           tui.NoteCreated(initial.request, Error("late")),
           tui.NoteDeleted(initial.request, Ok(Nil)),
           tui.NoteDeleted(initial.request, Error("late")),
-          tui.NotesLoaded(initial.request, Ok([])),
+          tui.NotesLoaded(initial.request, Ok(store.NoteListing([], []))),
           tui.NotesLoaded(initial.request, Error("late")),
         ],
         fn(message) {
@@ -358,7 +427,7 @@ pub fn web_late_completions_test() -> Nil {
           web.NoteCreated(initial.request, Error("late")),
           web.NoteDeleted(initial.request, Ok(Nil)),
           web.NoteDeleted(initial.request, Error("late")),
-          web.NotesLoaded(initial.request, Ok([])),
+          web.NotesLoaded(initial.request, Ok(store.NoteListing([], []))),
           web.NotesLoaded(initial.request, Error("late")),
         ],
         fn(message) {
@@ -426,7 +495,7 @@ pub fn tui_create_draft_and_delete_navigation_test() -> Nil {
   let assert #(unchanged, []) = tui.update(draft, created)
   assert unchanged == draft
   let assert Ok(notes) = store.list_notes(store)
-  assert list.length(notes) == 2
+  assert list.length(notes.notes) == 2
   let assert #(newer, [create_draft]) = tui.update(draft, tui.SubmitCreate)
   let #(created_draft, _) = tui.update(newer, create_draft())
   assert created_draft.screen == tui.NoteList
@@ -461,7 +530,7 @@ pub fn web_create_draft_and_delete_navigation_test() -> Nil {
   assert unchanged == draft
   assert run_effect(ignored) == Error(Nil)
   let assert Ok(notes) = store.list_notes(store)
-  assert list.length(notes) == 2
+  assert list.length(notes.notes) == 2
   let #(newer, create_draft) = web.update(draft, web.SubmitCreate)
   let assert Ok(completion) = run_effect(create_draft)
   let #(created_draft, _) = web.update(newer, completion)

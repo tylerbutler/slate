@@ -98,7 +98,7 @@ pub fn cli_commands(path: String) -> Nil {
   assert legacy.tags == Ok([])
   assert legacy.history == Ok([])
   let assert Ok(notes) = store.list_notes(client)
-  assert list.length(notes) == 3
+  assert list.length(notes.notes) == 3
   let assert Ok(Nil) = store.close(client)
   Nil
 }

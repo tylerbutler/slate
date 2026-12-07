@@ -49,6 +49,7 @@ pub type Model {
     pending_action: Option(Message),
     screen: Screen,
     notes: List(#(Int, Note)),
+    listing_warning: Option(String),
     detail_note: Result(Note, Nil),
     detail_tags: Result(List(String), store.Error),
     detail_history: Result(List(Revision), store.Error),
@@ -63,7 +64,7 @@ pub type Model {
 /// Input events and note-specific effect results.
 pub type Message {
   // Async results
-  NotesLoaded(request.Id, Result(List(#(Int, Note)), String))
+  NotesLoaded(request.Id, Result(store.NoteListing, String))
   NoteDetailLoaded(request.Id, Int, Result(store.Detail, String))
   NoteCreated(request.Id, Result(Int, String))
   NoteUpdated(request.Id, Int, Result(Nil, String))
@@ -352,6 +353,7 @@ pub fn init(store: Store) -> #(Model, Effect(Message)) {
       pending_action: None,
       screen: NoteList,
       notes: [],
+      listing_warning: None,
       detail_note: Error(Nil),
       detail_tags: Ok([]),
       detail_history: Ok([]),
@@ -551,7 +553,14 @@ fn refresh_detail(model: Model) -> Effect(Message) {
 fn update_current(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
     // Data loaded
-    NotesLoaded(_, Ok(notes)) -> #(Model(..model, notes: notes), effect.none())
+    NotesLoaded(_, Ok(listing)) -> #(
+      Model(
+        ..model,
+        notes: listing.notes,
+        listing_warning: store.listing_warning(listing),
+      ),
+      effect.none(),
+    )
     NotesLoaded(_, Error(error_message)) -> #(
       Model(..model, status: Failure(error_message)),
       effect.none(),
@@ -776,12 +785,13 @@ pub fn view(model: Model) -> Element(Message) {
 fn view_list(model: Model) -> Element(Message) {
   html.section([attribute.class("box")], [
     html.h2([], [html.text("dotes")]),
-    case model.notes {
-      [] ->
+    case model.notes, model.listing_warning {
+      [], None ->
         html.p([attribute.class("empty")], [
           html.text("No notes yet. Click \"New Note\" to create one."),
         ])
-      notes ->
+      [], Some(_) -> html.p([], [html.text("No readable notes.")])
+      notes, _ ->
         html.ul(
           [attribute.class("note-list")],
           list.map(notes, fn(pair) {
@@ -807,6 +817,10 @@ fn view_list(model: Model) -> Element(Message) {
             ])
           }),
         )
+    },
+    case model.listing_warning {
+      None -> element.none()
+      Some(warning) -> html.p([attribute.role("alert")], [html.text(warning)])
     },
     html.div([attribute.class("actions")], [
       html.button([event.on_click(GoToCreate)], [html.text("New Note")]),

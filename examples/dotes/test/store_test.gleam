@@ -5,6 +5,7 @@ import gleam/dynamic/decode
 import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/string
 import simplifile
 import slate
@@ -12,6 +13,43 @@ import slate/duplicate_bag
 import slate/exclusive
 import slate/set
 import store_test_helper as helper
+
+pub fn list_notes_keeps_readable_records_and_reports_each_failure_test() {
+  use client, _path <- helper.with_malformed_note
+  let assert Ok(3) = store.create_note(client, "third", "body")
+  let assert Ok(listing) = store.list_notes(client)
+  assert list.map(listing.notes, fn(pair) { pair.0 }) == [1, 3]
+  let assert [#(1, note), _] = listing.notes
+  assert note.title == "readable title"
+  assert note.body == "readable body"
+  let assert [[_, ..]] = listing.decode_errors
+  let assert Some(warning) = store.listing_warning(listing)
+  assert string.contains(warning, "Malformed note records: 1.")
+  assert !string.contains(warning, "private malformed note")
+  let assert Ok(Nil) = store.delete_note(client, 1)
+  let assert Ok(Nil) = store.delete_note(client, 3)
+  let assert Ok(store.NoteListing([], [[_, ..]])) = store.list_notes(client)
+  Nil
+}
+
+pub fn delete_malformed_note_removes_undecodable_dependents_test() {
+  use client, _path <- helper.with_malformed_note
+  let assert Error(store.Storage(slate.DecodeErrors(_))) =
+    store.get_note(client, 2)
+  let assert Error(store.Storage(slate.DecodeErrors(_))) =
+    store.get_tags(client, 2)
+  let assert Error(store.Storage(slate.DecodeErrors(_))) =
+    store.get_history(client, 2)
+  let assert Ok(Nil) = store.delete_note(client, 2)
+  assert store.get_note(client, 2) == Error(store.Storage(slate.NotFound))
+  assert store.get_tags(client, 2) == Ok([])
+  assert store.get_history(client, 2) == Ok([])
+  assert store.delete_note(client, 2) == Error(store.Storage(slate.NotFound))
+  let assert Ok(listing) = store.list_notes(client)
+  let assert [#(1, _)] = listing.notes
+  assert listing.decode_errors == []
+  assert store.listing_warning(listing) == None
+}
 
 pub fn record_decoders_accept_legitimate_records_test() {
   use client, _path <- helper.with_store
@@ -45,6 +83,9 @@ pub fn note_decoder_rejects_wrong_tag_and_arity_test() {
     ]),
   ]
   use client <- with_stored_records(malformed, [])
+  let assert Ok(listing) = store.list_notes(client)
+  assert listing.notes == []
+  assert list.length(listing.decode_errors) == list.length(malformed)
   list.index_fold(malformed, Nil, fn(_, _, index) {
     let assert Error(store.Storage(slate.DecodeErrors([_, ..]))) =
       store.get_note(client, index + 1)
@@ -125,6 +166,7 @@ pub fn busy_and_persistence_test() {
   let assert Ok(Nil) = store.close(client)
   let assert Error(store.OwnerStopped(_)) = store.close(client)
   let assert Error(store.OwnerStopped(_)) = store.get_note(client, 1)
+  let assert Error(store.OwnerStopped(_)) = store.list_notes(client)
   let assert Ok(next) = store.open_in(path)
   let assert Ok(note) = store.get_note(next, 1)
   assert note.body == "body"
