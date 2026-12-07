@@ -135,6 +135,12 @@ site-search button[data-open-modal] {
 	color: var(--sl-color-gray-2);
 }
 
+/* LinkCards use tonal surfaces, not shadows (Inscription Rule, DESIGN.md). */
+.sl-link-card,
+.sl-link-card:hover {
+	box-shadow: none;
+}
+
 /* The desktop TOC's active section gets the sidebar's accent-wash-not-stripe
    treatment (see Components > Navigation, DESIGN.md); Starlight's own
    color-only default reads too weakly to track scroll position on long pages. */
