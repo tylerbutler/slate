@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Performance"
+body = """
+#### Exclusive sessions avoid repeated native loading and unrelated release waits.
+
+Once the native module is loaded, exclusive sessions use a direct readiness probe instead of repeating platform detection and library loading. Releasing a native lock no longer holds the shared registry mutex during OS unlock and file close. Failed unlocks retain registry ownership, and repeated releases still return an error."""

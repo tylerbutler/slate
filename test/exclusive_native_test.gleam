@@ -1,3 +1,10 @@
+pub fn exclusive_native_loader_fast_path_test() -> Nil {
+  loader_fast_path()
+}
+
+@external(erlang, "exclusive_native_test_ffi", "loader_fast_path")
+fn loader_fast_path() -> Nil
+
 pub fn exclusive_native_owner_death_and_release_errors_test() -> Nil {
   owner_death()
 }
