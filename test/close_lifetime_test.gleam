@@ -36,6 +36,28 @@ pub fn registry_loss_fails_closed_but_allows_cleanup_test() -> Nil {
   registry_failure()
 }
 
+pub fn coordination_loss_allows_cleanup_test() -> Nil {
+  coordination_failure()
+}
+
+// Called only by the disposable VM fixture: service loss is irreversible.
+pub fn service_failure_fixture(
+  path: String,
+  lifetime: Bool,
+  queued: Bool,
+) -> Nil {
+  let assert Ok(table) =
+    set.open(path, key_decoder: decode.string, value_decoder: decode.int)
+  let assert Ok(Nil) = set.insert(table, "base", 1)
+  let pid = table_pid(table)
+  assert process.is_alive(pid)
+  with_failed_service(table, lifetime, queued, fn() {
+    assert set.lookup(table, "base") == Ok(1)
+    let assert Ok(Nil) = set.close(table)
+    assert !process.is_alive(pid) as "close returned before DETS terminated"
+  })
+}
+
 pub fn death_before_native_open_releases_reservation_test() -> Nil {
   use _, path <- with_collision_paths
   with_native_open_breakpoint(fn(breakpoint) {
@@ -453,6 +475,20 @@ fn reserved(path: String) -> Bool
 
 @external(erlang, "close_lifetime_test_ffi", "registry_failure")
 fn registry_failure() -> Nil
+
+@external(erlang, "close_lifetime_test_ffi", "coordination_failure")
+fn coordination_failure() -> Nil
+
+@external(erlang, "close_lifetime_test_ffi", "with_failed_service")
+fn with_failed_service(
+  table: set.Set(String, Int),
+  lifetime: Bool,
+  queued: Bool,
+  close: fn() -> Nil,
+) -> Nil
+
+@external(erlang, "table_name_race_test_ffi", "table_pid")
+fn table_pid(table: set.Set(k, v)) -> Pid
 
 @external(erlang, "table_name_race_test_ffi", "with_opened_breakpoint")
 fn with_opened_breakpoint(callback: fn(Breakpoint) -> a) -> a

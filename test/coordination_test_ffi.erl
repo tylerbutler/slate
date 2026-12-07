@@ -208,8 +208,7 @@ run_failure() ->
         {ok, nil} = slate_dets_ffi:insert(Table, {base, 7}),
         run_failure(Table, Path)
     after
-        %% Only this disposable fixture bypasses failed admission for cleanup.
-        _ = dets:close(Table),
+        _ = slate_dets_ffi:close(Table),
         _ = file:delete(Path)
     end,
     nil.
@@ -235,7 +234,7 @@ run_failure(Table, Path) ->
         end) || {Kind, Call} <- [
             {ordinary, fun() -> slate_dets_ffi:insert(Table, {base, 99}) end},
             {counter, fun() -> slate_dets_ffi:update_counter(Table, base, 1) end},
-            {ordinary, fun() -> slate_dets_ffi:close(Table) end}
+            {close, fun() -> slate_dets_ffi:close(Table) end}
         ]],
         try
             table_name_race_test_ffi:await_coordination(Waiter),
@@ -293,8 +292,7 @@ public_failure_shapes(Table, Path) ->
             slate_dets_ffi:insert_new_object(Name, {new_key, 99}),
             slate_dets_ffi:delete_key(Name, base),
             slate_dets_ffi:delete_object(Name, {base, 7}),
-            slate_dets_ffi:delete_all(Name),
-            slate_dets_ffi:close(Name)
+            slate_dets_ffi:delete_all(Name)
         ]],
         assert_public_failure(counter, slate_dets_ffi:update_counter(Name, base, 1))
     end, [Table, {slate_exclusive, Table}]),
@@ -310,6 +308,9 @@ public_failure_shapes(Table, Path) ->
 
 assert_public_failure(counter, {error, {ffi_table_error, Translated}}) ->
     assert_public_failure(ordinary, {error, Translated});
+assert_public_failure(close, {error, {unexpected_error, <<"not_owner">>}}) ->
+    %% Admission loss permits cleanup, but never changes native DETS ownership.
+    ok;
 assert_public_failure(ordinary, {error, {unexpected_error, Detail}})
   when is_binary(Detail) ->
     true = binary:match(Detail, <<"slate_dets_coordination_unavailable">>) =/= nomatch,

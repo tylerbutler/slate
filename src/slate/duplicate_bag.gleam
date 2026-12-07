@@ -244,13 +244,6 @@ pub fn with_exclusive_table(
 
 // ── Read ────────────────────────────────────────────────────────────────
 
-@external(erlang, "slate_dets_ffi", "open_exclusive_duplicate_bag")
-fn ffi_open_exclusive(
-  path: String,
-  repair: RepairPolicy,
-  access: AccessMode,
-) -> Result(TableReference, DetsError)
-
 /// Look up all values for a key, including duplicates, in an unspecified order.
 ///
 /// Returns `Ok([])` if the key does not exist. This differs from
@@ -461,6 +454,13 @@ fn ffi_open_duplicate_bag(
 
 @external(erlang, "slate_dets_ffi", "open_duplicate_bag_with_access")
 fn ffi_open_duplicate_bag_with_access(
+  path: String,
+  repair: RepairPolicy,
+  access: AccessMode,
+) -> Result(TableReference, DetsError)
+
+@external(erlang, "slate_dets_ffi", "open_exclusive_duplicate_bag")
+fn ffi_open_exclusive(
   path: String,
   repair: RepairPolicy,
   access: AccessMode,

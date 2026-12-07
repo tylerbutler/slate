@@ -20,6 +20,14 @@ examples below also show how to close tables safely.
 > **Erlang target only.** DETS is part of the BEAM, so slate does not support
 > the JavaScript target.
 
+> [!WARNING]
+> Open `.dets` files only from trusted writers. OTP DETS decodes stored Erlang
+> terms with `binary_to_term` without `[safe]`, before Gleam decoders run.
+> An attacker-written file can create atoms that remain for the life of the VM.
+> Compressed terms can expand during `lookup`, `to_list`, or `fold` and exhaust
+> memory. Gleam decoders and `is_dets_file` do not make an untrusted file safe
+> to read.
+
 ## When to use DETS
 
 DETS is between a plain file and a full database:
@@ -380,11 +388,11 @@ slate also prevents a new open from using a file that an old DETS process can
 still write. It keeps a VM-wide reservation for each active table path until
 the DETS process and pending opens finish. A close caller's death does not
 release that reservation while the file can still be written. If the private
-lifetime service fails, new opens return `UnexpectedError`, but existing reads
-and cleanup closes stay available. Restart the VM to recover. Do not restart an
-empty lifetime service or hot-upgrade from an older implementation while table
-work is active. A stuck native open or close can block later work on the same
-path.
+lifetime service or coordination service fails, new opens return
+`UnexpectedError`, but existing reads and cleanup closes stay available.
+Restart the VM to recover. Do not restart an empty service or hot-upgrade from
+an older implementation while table work is active. A stuck native open or
+close can block later work on the same path.
 
 A successful write is not always on disk yet. By default, DETS saves a table
 after three minutes without table access. When you must write pending updates
