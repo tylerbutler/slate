@@ -1,8 +1,18 @@
 -module(slate_lock_nif).
--export([ensure_loaded/0, acquire/1, release/1, resolve/1, target/0]).
+-export([ensure_loaded/0, loaded/0, acquire/1, release/1, resolve/1, target/0]).
 
 %% Do not use on_load: missing native files must not disable unlocked APIs.
 ensure_loaded() ->
+    case loaded() of
+        true -> {ok, nil};
+        false -> load()
+    end.
+
+%% The NIF replaces this probe with true only for the loaded module generation.
+%% Failed loads and a fresh Erlang module generation must retry the loader.
+loaded() -> false.
+
+load() ->
     case target() of
         {error, _} = Error -> Error;
         {ok, Target} ->

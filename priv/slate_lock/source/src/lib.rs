@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 mod atoms {
     rustler::atoms! {
@@ -15,10 +15,11 @@ mod atoms {
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 // The registry, not Erlang resource GC, owns live files. Lost tokens fail closed.
-static LOCKS: OnceLock<Mutex<HashMap<u64, File>>> = OnceLock::new();
+static LOCKS: OnceLock<Mutex<HashMap<u64, Arc<File>>>> = OnceLock::new();
 
 struct LockToken {
     id: u64,
+    release_gate: Mutex<()>,
 }
 
 #[rustler::resource_impl]
@@ -444,6 +445,11 @@ fn resolve(path: String) -> Result<String, LockError> {
         .ok_or_else(|| LockError::UnsafeAlias(canonical.clone(), "path_is_not_utf8".into()))
 }
 
+#[rustler::nif]
+fn loaded() -> bool {
+    true
+}
+
 #[rustler::nif(schedule = "DirtyIo")]
 fn acquire(path: String) -> Result<(ResourceArc<LockToken>, String), LockError> {
     let original = Path::new(&path);
@@ -478,23 +484,52 @@ fn acquire(path: String) -> Result<(ResourceArc<LockToken>, String), LockError> 
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .map_err(|error| LockError::OsFailure(Some(sidecar), error.to_string()))?;
-    locks.insert(id, file);
-    Ok((ResourceArc::new(LockToken { id }), canonical_text))
+    locks.insert(id, Arc::new(file));
+    Ok((
+        ResourceArc::new(LockToken {
+            id,
+            release_gate: Mutex::new(()),
+        }),
+        canonical_text,
+    ))
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
 fn release(token: ResourceArc<LockToken>) -> Result<rustler::Atom, LockError> {
-    let mut locks = LOCKS
-        .get_or_init(|| Mutex::new(HashMap::new()))
+    let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    release_lock(&token, registry, File::unlock)?;
+    Ok(atoms::nil())
+}
+
+fn release_lock(
+    token: &LockToken,
+    registry: &Mutex<HashMap<u64, Arc<File>>>,
+    unlock: impl FnOnce(&File) -> io::Result<()>,
+) -> Result<(), LockError> {
+    let _release = token
+        .release_gate
         .lock()
         .map_err(|error| LockError::OsFailure(None, error.to_string()))?;
-    let file = locks
-        .get(&token.id)
-        .ok_or_else(|| LockError::OsFailure(None, "lock_already_released".into()))?;
-    file.unlock()
-        .map_err(|error| LockError::OsFailure(None, error.to_string()))?;
-    locks.remove(&token.id);
-    Ok(atoms::nil())
+    let file = {
+        let locks = registry
+            .lock()
+            .map_err(|error| LockError::OsFailure(None, error.to_string()))?;
+        Arc::clone(
+            locks
+                .get(&token.id)
+                .ok_or_else(|| LockError::OsFailure(None, "lock_already_released".into()))?,
+        )
+    };
+    // The registry retains ownership if unlock fails. Only this token is
+    // serialized while the OS unlocks and closes its file.
+    unlock(&file).map_err(|error| LockError::OsFailure(None, error.to_string()))?;
+    let removed = registry
+        .lock()
+        .map_err(|error| LockError::OsFailure(None, error.to_string()))?
+        .remove(&token.id);
+    drop(removed);
+    drop(file);
+    Ok(())
 }
 
 rustler::init!("slate_lock_nif");
@@ -542,6 +577,67 @@ mod tests {
         second.try_lock().unwrap();
         second.unlock().unwrap();
         assert!(path.is_file());
+    }
+
+    #[test]
+    fn concurrent_token_releases_unlock_once() {
+        let directory = Directory::new();
+        let path = directory.0.join("data.slate.lock");
+        let file = open_sidecar(&path).unwrap();
+        file.try_lock().unwrap();
+        let contender = open_sidecar(&path).unwrap();
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let registry = Mutex::new(HashMap::from([(id, Arc::new(file))]));
+        let token = LockToken {
+            id,
+            release_gate: Mutex::new(()),
+        };
+        let results = std::thread::scope(|scope| {
+            let first = scope.spawn(|| release_lock(&token, &registry, File::unlock));
+            let second = scope.spawn(|| release_lock(&token, &registry, File::unlock));
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(
+                    result,
+                    Err(LockError::OsFailure(None, reason)) if reason == "lock_already_released"
+                ))
+                .count(),
+            1
+        );
+        contender.try_lock().unwrap();
+        contender.unlock().unwrap();
+    }
+
+    #[test]
+    fn failed_unlock_retains_lock_without_holding_registry() {
+        let directory = Directory::new();
+        let path = directory.0.join("data.slate.lock");
+        let file = open_sidecar(&path).unwrap();
+        file.try_lock().unwrap();
+        let contender = open_sidecar(&path).unwrap();
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let registry = Mutex::new(HashMap::from([(id, Arc::new(file))]));
+        let token = LockToken {
+            id,
+            release_gate: Mutex::new(()),
+        };
+        let result = release_lock(&token, &registry, |_| {
+            assert!(registry.try_lock().unwrap().contains_key(&id));
+            Err(io::Error::other("injected unlock failure"))
+        });
+        assert!(matches!(result, Err(LockError::OsFailure(None, _))));
+        assert!(registry.lock().unwrap().contains_key(&id));
+        assert!(matches!(
+            contender.try_lock(),
+            Err(TryLockError::WouldBlock)
+        ));
+        release_lock(&token, &registry, File::unlock).unwrap();
+        contender.try_lock().unwrap();
+        contender.unlock().unwrap();
     }
 
     #[test]
