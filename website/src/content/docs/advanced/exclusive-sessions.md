@@ -200,6 +200,13 @@ checks the opened file's filesystem and mount identity before accepting it.
 The sidecar persists across sessions and repair. Its presence does not mean
 an owner exists; the OS lock determines ownership.
 
+Even with `access: slate.ReadOnly`, you need read and write permission on
+`<resolved-data-path>.slate.lock`. If the sidecar does not exist, you also need
+write permission on the parent directory to create it. `ReadOnly` limits writes
+to the DETS table; Slate opens the sidecar for reading and writing in either
+access mode. A readable DETS file alone is not enough. Sidecar permission
+failures return `AcquisitionFailed(OsFailure(context))` before DETS opens.
+
 Keep the namespace trusted and stable. Do not rename, replace, or remove data
 paths or sidecars, or create new links while clients can start sessions.
 Hostile concurrent namespace mutation is outside the support contract.

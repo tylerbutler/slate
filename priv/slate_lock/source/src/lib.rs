@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 mod atoms {
     rustler::atoms! {
         busy, unsafe_alias, unsupported_filesystem, os_failure,
-        file_error_context, some, nil,
+        file_error_context, some, none, nil,
     }
 }
 
@@ -29,33 +29,32 @@ enum LockError {
     Busy,
     UnsafeAlias(PathBuf, String),
     UnsupportedFilesystem(PathBuf),
-    OsFailure(PathBuf, String),
+    OsFailure(Option<PathBuf>, String),
 }
 
 impl Encoder for LockError {
     fn encode<'a>(&self, env: Env<'a>) -> Term<'a> {
         let (kind, path, reason) = match self {
             Self::Busy => return atoms::busy().encode(env),
-            Self::UnsafeAlias(path, reason) => (atoms::unsafe_alias(), path, reason.as_str()),
+            Self::UnsafeAlias(path, reason) => (atoms::unsafe_alias(), Some(path), reason.as_str()),
             Self::UnsupportedFilesystem(path) => (
                 atoms::unsupported_filesystem(),
-                path,
+                Some(path),
                 "unqualified_filesystem",
             ),
-            Self::OsFailure(path, reason) => (atoms::os_failure(), path, reason.as_str()),
+            Self::OsFailure(path, reason) => (atoms::os_failure(), path.as_ref(), reason.as_str()),
         };
-        let path_text = path.to_string_lossy();
-        let context = (
-            atoms::file_error_context(),
-            (atoms::some(), path_text.as_ref()),
-            reason,
-        );
+        let path = match path {
+            Some(path) => (atoms::some(), path.to_string_lossy().as_ref()).encode(env),
+            None => atoms::none().encode(env),
+        };
+        let context = (atoms::file_error_context(), path, reason);
         (kind, context).encode(env)
     }
 }
 
 fn os_failure(path: &Path, error: io::Error) -> LockError {
-    LockError::OsFailure(path.to_owned(), error.to_string())
+    LockError::OsFailure(Some(path.to_owned()), error.to_string())
 }
 
 fn canonical_path(path: &Path) -> Result<PathBuf, LockError> {
@@ -95,6 +94,13 @@ fn link_count(file: &File) -> io::Result<u64> {
 
 #[cfg(windows)]
 fn link_count(file: &File) -> io::Result<u64> {
+    Ok(u64::from(file_information(file)?.nNumberOfLinks))
+}
+
+#[cfg(windows)]
+fn file_information(
+    file: &File,
+) -> io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -104,7 +110,7 @@ fn link_count(file: &File) -> io::Result<u64> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(u64::from(info.nNumberOfLinks))
+    Ok(info)
 }
 
 fn validate_data(path: &Path) -> Result<(), LockError> {
@@ -164,13 +170,53 @@ fn mount_id(file: &impl std::os::fd::AsFd, path: &Path) -> Result<u64, LockError
     Ok(status.stx_mnt_id)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn validate_file_location(path: &Path, _file: &File, _mount_reason: &str) -> Result<(), LockError> {
-    if supported_filesystem(path)? {
+#[cfg(target_os = "macos")]
+fn validate_file_location(path: &Path, file: &File, _mount_reason: &str) -> Result<(), LockError> {
+    let status = rustix::fs::fstatfs(file).map_err(|error| os_failure(path, error.into()))?;
+    if qualified_macos_filesystem(&status) {
         Ok(())
     } else {
         Err(LockError::UnsupportedFilesystem(path.to_owned()))
     }
+}
+
+#[cfg(windows)]
+fn validate_file_location(path: &Path, file: &File, _mount_reason: &str) -> Result<(), LockError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    let mut filesystem = vec![0u16; 256];
+    // The handle is borrowed and the filesystem buffer is writable for this call.
+    if unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            filesystem.as_mut_ptr(),
+            filesystem.len() as u32,
+        )
+    } == 0
+    {
+        return Err(os_failure(path, io::Error::last_os_error()));
+    }
+    if filesystem
+        .iter()
+        .copied()
+        .take_while(|c| *c != 0)
+        .eq("NTFS".encode_utf16())
+        && supported_filesystem(path)?
+    {
+        Ok(())
+    } else {
+        Err(LockError::UnsupportedFilesystem(path.to_owned()))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn validate_file_location(path: &Path, _file: &File, _mount_reason: &str) -> Result<(), LockError> {
+    Err(LockError::UnsupportedFilesystem(path.to_owned()))
 }
 
 fn unsafe_file(metadata: &fs::Metadata) -> bool {
@@ -199,12 +245,17 @@ fn qualified_linux_filesystem(status: &rustix::fs::StatFs) -> bool {
 #[cfg(target_os = "macos")]
 fn supported_filesystem(parent: &Path) -> Result<bool, LockError> {
     let status = rustix::fs::statfs(parent).map_err(|error| os_failure(parent, error.into()))?;
-    Ok(status
+    Ok(qualified_macos_filesystem(&status))
+}
+
+#[cfg(target_os = "macos")]
+fn qualified_macos_filesystem(status: &rustix::fs::StatFs) -> bool {
+    status
         .f_fstypename
         .iter()
         .map(|c| *c as u8)
         .take_while(|c| *c != 0)
-        .eq(b"apfs".iter().copied()))
+        .eq(b"apfs".iter().copied())
 }
 
 #[cfg(windows)]
@@ -304,8 +355,42 @@ fn open_sidecar(path: &Path) -> Result<File, LockError> {
             ));
         }
     }
+    #[cfg(windows)]
+    validate_sidecar_identity(path, &file)?;
     validate_file_location(path, &file, "sidecar_file_mount")?;
     Ok(file)
+}
+
+#[cfg(windows)]
+fn validate_sidecar_identity(path: &Path, file: &File) -> Result<(), LockError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let named = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(path)
+        .map_err(|error| os_failure(path, error))?;
+    if unsafe_file(&named.metadata().map_err(|error| os_failure(path, error))?) {
+        return Err(LockError::UnsafeAlias(
+            path.to_owned(),
+            "unsafe_sidecar".into(),
+        ));
+    }
+    let named = file_information(&named).map_err(|error| os_failure(path, error))?;
+    let opened = file_information(file).map_err(|error| os_failure(path, error))?;
+    if opened.dwVolumeSerialNumber != named.dwVolumeSerialNumber
+        || opened.nFileIndexHigh != named.nFileIndexHigh
+        || opened.nFileIndexLow != named.nFileIndexLow
+    {
+        return Err(LockError::UnsafeAlias(
+            path.to_owned(),
+            "sidecar_changed".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[rustler::nif(schedule = "DirtyIo")]
@@ -349,7 +434,7 @@ fn acquire(path: String) -> Result<(ResourceArc<LockToken>, String), LockError> 
     let mut locks = LOCKS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
-        .map_err(|error| LockError::OsFailure(sidecar, error.to_string()))?;
+        .map_err(|error| LockError::OsFailure(Some(sidecar), error.to_string()))?;
     locks.insert(id, file);
     Ok((ResourceArc::new(LockToken { id }), canonical_text))
 }
@@ -359,12 +444,12 @@ fn release(token: ResourceArc<LockToken>) -> Result<rustler::Atom, LockError> {
     let mut locks = LOCKS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
-        .map_err(|error| LockError::OsFailure(PathBuf::new(), error.to_string()))?;
+        .map_err(|error| LockError::OsFailure(None, error.to_string()))?;
     let file = locks
         .get(&token.id)
-        .ok_or_else(|| LockError::OsFailure(PathBuf::new(), "lock_already_released".into()))?;
+        .ok_or_else(|| LockError::OsFailure(None, "lock_already_released".into()))?;
     file.unlock()
-        .map_err(|error| os_failure(Path::new(""), error))?;
+        .map_err(|error| LockError::OsFailure(None, error.to_string()))?;
     locks.remove(&token.id);
     Ok(atoms::nil())
 }
@@ -439,6 +524,56 @@ mod tests {
         assert!(matches!(
             open_sidecar(&directory.0),
             Err(LockError::UnsafeAlias(_, _))
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn validate_opened_filesystem_not_replacement_path() {
+        use std::os::unix::fs::symlink;
+        let directory = Directory::new();
+        let path = directory.0.join("data");
+        fs::write(&path, []).unwrap();
+        let opened = File::open(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        symlink("/dev/null", &path).unwrap();
+        assert!(!supported_filesystem(&path).unwrap());
+        validate_file_location(&path, &opened, "data_file_mount").unwrap();
+        let device = File::open("/dev/null").unwrap();
+        assert!(matches!(
+            validate_file_location(&directory.0, &device, "data_file_mount"),
+            Err(LockError::UnsupportedFilesystem(_))
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn compare_opened_volume_and_file_index() {
+        let directory = Directory::new();
+        let first = directory.0.join("first");
+        let second = directory.0.join("second");
+        fs::write(&first, []).unwrap();
+        fs::write(&second, []).unwrap();
+        let opened = File::open(&first).unwrap();
+        validate_sidecar_identity(&first, &opened).unwrap();
+        assert!(matches!(
+            validate_sidecar_identity(&second, &opened),
+            Err(LockError::UnsafeAlias(_, reason)) if reason == "sidecar_changed"
+        ));
+        let alias = directory.0.join("alias");
+        fs::hard_link(&first, &alias).unwrap();
+        validate_sidecar_identity(&alias, &opened).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reject_device_handle_at_supported_path() {
+        let directory = Directory::new();
+        assert!(supported_filesystem(&directory.0).unwrap());
+        let device = File::open("NUL").unwrap();
+        assert!(matches!(
+            validate_file_location(&directory.0, &device, "data_file_mount"),
+            Err(LockError::UnsupportedFilesystem(_)) | Err(LockError::OsFailure(Some(_), _))
         ));
     }
 

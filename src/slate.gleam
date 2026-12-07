@@ -16,6 +16,15 @@
 //// Set and bag tables also provide `insert_new`, with different duplicate
 //// rules. Only set tables provide `update_counter`.
 ////
+//// Use `with_table` for callback-scoped access within one VM. When independent
+//// OS processes share a file, all clients, including readers, must use
+//// `with_exclusive_table`. Configure acquisition waits and handle session
+//// errors with `slate/exclusive`.
+////
+//// Use `fold` to aggregate decoded entries. It stops on a decode error.
+//// Use `fold_results` to handle each entry's decode result in the callback,
+//// for example while reading a file with mixed schemas.
+////
 //// ## Quick start
 ////
 //// ```gleam

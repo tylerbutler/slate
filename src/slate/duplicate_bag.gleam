@@ -197,6 +197,7 @@ pub fn with_table(
 /// All clients, including readers, must participate. Ownership covers open,
 /// repair, the callback, and clean close. `wait` limits acquisition only.
 /// Keep the handle within the callback; do not reopen or manually close it.
+/// A nested same-file session contends for ownership.
 /// Callback errors do not roll back writes. Exceptions are re-raised after
 /// cleanup; cleanup failures are logged. Unconfirmed cleanup can retain
 /// ownership until VM exit.
@@ -204,6 +205,24 @@ pub fn with_table(
 /// Requires the native component and a qualified local filesystem. Symlinks
 /// are resolved; hard-linked data and unsafe sidecars are rejected. Data paths
 /// and persistent sidecars must remain stable while clients can run sessions.
+///
+/// `ReadOnly` still requires read and write permission on
+/// `<resolved-data-path>.slate.lock`, plus directory write permission to create
+/// that sidecar if absent. It limits writes to the DETS table, not the sidecar.
+///
+/// ```gleam
+/// import gleam/dynamic/decode
+/// import slate.{NoRepair, ReadOnly}
+/// import slate/duplicate_bag
+/// import slate/exclusive
+///
+/// use table <- duplicate_bag.with_exclusive_table(
+///   path: "data/events.dets", repair: NoRepair, access: ReadOnly,
+///   wait: exclusive.WaitUpTo(1000),
+///   key_decoder: decode.string, value_decoder: decode.string,
+/// )
+/// duplicate_bag.lookup(table, key: "click")
+/// ```
 pub fn with_exclusive_table(
   path path: String,
   repair repair: RepairPolicy,

@@ -24,6 +24,32 @@ pub fn main() -> Nil {
   unitest.main()
 }
 
+pub fn tui_delete_failure_status_render_test() -> Nil {
+  use store <- with_store
+  let #(initial, _) = tui.init(store)
+  let #(deleting, _) = tui.update(initial, tui.AskDelete(1))
+  let assert #(pending, [_delete]) =
+    tui.update(deleting, tui.ConfirmDeleteNote(1))
+  let raw = "Delete failed: \u{1b}\u{7}\u{7f}\u{85}"
+  let assert #(failed, []) =
+    tui.update(pending, tui.NoteDeleted(pending.request, Error(raw)))
+  assert failed.screen == tui.ConfirmDelete(1)
+  assert failed.status == tui.Failure(raw)
+  let #(rendered, cleanup) =
+    terminal_render_test_helper.try_render(failed, fn() { Nil })
+  let assert Ok(output) = rendered
+  assert terminal_render_test_helper.is_clean(cleanup)
+  assert string.contains(output, "Delete failed: \\x1b\\x07\\x7f\\x85")
+  assert !string.contains(output, raw)
+  assert !string.contains(output, "\u{7}")
+  assert !string.contains(output, "\u{7f}")
+  assert !string.contains(output, "\u{85}")
+  let assert #(retrying, [retry]) = tui.update(failed, tui.ConfirmDeleteNote(1))
+  let #(deleted, _) = tui.update(retrying, retry())
+  assert deleted.screen == tui.NoteList
+  assert deleted.status == tui.Success("Note deleted")
+}
+
 pub fn tui_terminal_controls_display_and_raw_drafts_test() -> Nil {
   use client, _ <- store_test_helper.with_store
   let raw = "\u{1b}]0;bad\u{7}\u{7f}\u{85} café"
