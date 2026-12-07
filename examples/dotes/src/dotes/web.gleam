@@ -370,6 +370,7 @@ pub fn init(store: Store) -> #(Model, Effect(Message)) {
 
 fn load_notes_effect(store: Store, context: request.Id) -> Effect(Message) {
   effect.from(fn(dispatch) {
+    use <- lifecycle.spawn_worker
     case store.list_notes(store) {
       Ok(notes) -> dispatch(NotesLoaded(context, Ok(notes)))
       Error(error) ->
@@ -384,6 +385,7 @@ fn load_detail_effect(
   context: request.Id,
 ) -> Effect(Message) {
   effect.from(fn(dispatch) {
+    use <- lifecycle.spawn_worker
     case store.get_detail(store, id) {
       Error(error) ->
         dispatch(NoteDetailLoaded(
@@ -403,6 +405,7 @@ fn create_note_effect(
   context: request.Id,
 ) -> Effect(Message) {
   effect.from(fn(dispatch) {
+    use <- lifecycle.spawn_worker
     case store.create_note(store, title: title, body: body) {
       Ok(id) -> dispatch(NoteCreated(context, Ok(id)))
       Error(error) ->
@@ -418,6 +421,7 @@ fn update_note_effect(
   context: request.Id,
 ) -> Effect(Message) {
   effect.from(fn(dispatch) {
+    use <- lifecycle.spawn_worker
     case store.update_note(store, id: id, body: body) {
       Ok(Nil) -> dispatch(NoteUpdated(context, id, Ok(Nil)))
       Error(error) ->
@@ -433,6 +437,7 @@ fn toggle_tag_effect(
   context: request.Id,
 ) -> Effect(Message) {
   effect.from(fn(dispatch) {
+    use <- lifecycle.spawn_worker
     case store.toggle_tag(store, id: id, tag: tag) {
       Ok(added) -> dispatch(TagToggled(context, id, Ok(added)))
       Error(error) ->
@@ -447,6 +452,7 @@ fn delete_note_effect(
   context: request.Id,
 ) -> Effect(Message) {
   effect.from(fn(dispatch) {
+    use <- lifecycle.spawn_worker
     case store.delete_note(store, id) {
       Ok(Nil) -> dispatch(NoteDeleted(context, Ok(Nil)))
       Error(error) ->
