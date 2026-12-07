@@ -1,7 +1,7 @@
 -module(unicode_filename_test_ffi).
 -export([translation_cases/0, rename_cases/0, exclusive_input_errors/0, encoded_error_cases/0,
          identity_checks/0, with_foreign_filename/2, registry_failure/0,
-         registry_failure_fixture/1]).
+         registry_failure_fixture/1, info_path_cases/0]).
 
 translation_cases() ->
     [begin
@@ -45,6 +45,25 @@ encoded_error_cases() ->
          end || Reference <- [Name, {slate_exclusive, Name}]]
     end) || Kind <- [invalid_binary, incomplete_binary, invalid_codepoint]]).
 
+%% Actual/expected typed Results for both reference representations. The
+%% synthetic tuple is deliberately not a filename: it must retain dets_info
+%% context rather than masquerade as a Unicode conversion error.
+info_path_cases() ->
+    lists:append([with_foreign_filename(Kind, fun(_Path, _Fence) ->
+        Name = get({?MODULE, name}),
+        Foreign = dets:info(Name, filename),
+        Expected = case Kind of
+            unexpected_filename ->
+                {error, {unexpected_error, detail({dets_info, filename, Foreign})}};
+            _ -> {ok, unicode:characters_to_binary(Foreign)}
+        end,
+        [{slate_dets_ffi:info_path(Reference), Expected}
+         || Reference <- [Name, {slate_exclusive, Name}]]
+    end) || Kind <- [valid_list, valid_binary, unexpected_filename]]) ++
+    [{slate_dets_ffi:info_path(Reference), {error, table_does_not_exist}}
+     || Reference <- [slate_missing_info_path_table,
+                      {slate_exclusive, slate_missing_info_path_table}]].
+
 invalid_paths() -> [<<255>>, <<195>>, [16#110000], [16#D800], [-1]].
 
 identity_checks() ->
@@ -86,7 +105,10 @@ with_foreign_filename(Kind, Callback) ->
     Foreign = case Kind of
         invalid_binary -> <<"/foreign/", 255>>;
         incomplete_binary -> <<"/foreign/", 195>>;
-        invalid_codepoint -> [$/, 16#110000]
+        invalid_codepoint -> [$/, 16#110000];
+        valid_list -> "/foreign/café.dets";
+        valid_binary -> <<"/foreign/café.dets"/utf8>>;
+        unexpected_filename -> {unexpected_filename, retained_context}
     end,
     Previous = put({?MODULE, name}, Name),
     Outcome = capture(fun() ->
