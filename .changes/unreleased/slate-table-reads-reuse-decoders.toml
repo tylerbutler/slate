@@ -1,0 +1,8 @@
+package = "slate"
+kind = "Performance"
+body = """
+#### Table reads reuse decoders and avoid intermediate pairs.
+
+Slate prepares entry decoders when you open a table. Bag and duplicate bag lookups decode values without allocating an intermediate list of key-value pairs. Reads continue to validate both fields and preserve decode errors.
+
+Table information uses one DETS request to get the file size, entry count, and path from the same table state."""

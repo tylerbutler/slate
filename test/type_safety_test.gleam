@@ -171,3 +171,78 @@ pub fn set_wrong_key_decoder_to_list_test() -> Nil {
   let assert Ok(Nil) = set.close(table2)
   test_helper.cleanup(path)
 }
+
+fn both_field_errors() -> slate.DetsError {
+  slate.DecodeErrors([
+    decode.DecodeError("accepted key", "String", ["0"]),
+    decode.DecodeError("String", "Int", ["1"]),
+  ])
+}
+
+pub fn set_lookup_preserves_both_field_errors_test() -> Nil {
+  let path = "test_ts_set_both_fields.dets"
+  let assert Ok(writer) =
+    set.open(path, key_decoder: decode.string, value_decoder: decode.int)
+  let assert Ok(Nil) = set.insert(writer, "key", 42)
+  let assert Ok(Nil) = set.close(writer)
+  let assert Ok(reader) =
+    set.open(
+      path,
+      key_decoder: decode.failure("", "accepted key"),
+      value_decoder: decode.string,
+    )
+  let expected = both_field_errors()
+  assert set.lookup(reader, "key") == Error(expected)
+  assert set.to_list(reader) == Error(expected)
+  assert set.fold(reader, Nil, fn(_, _, _) { panic }) == Error(expected)
+  assert set.fold_results(reader, [], fn(acc, entry) { [entry, ..acc] })
+    == Ok([
+      Error([
+        decode.DecodeError("accepted key", "String", ["0"]),
+        decode.DecodeError("String", "Int", ["1"]),
+      ]),
+    ])
+  let assert Ok(Nil) = set.close(reader)
+  test_helper.cleanup(path)
+}
+
+pub fn bag_lookup_preserves_both_field_errors_test() -> Nil {
+  let path = "test_ts_bag_both_fields.dets"
+  let assert Ok(writer) =
+    bag.open(path, key_decoder: decode.string, value_decoder: decode.int)
+  let assert Ok(Nil) = bag.insert(writer, "key", 42)
+  let assert Ok(Nil) = bag.close(writer)
+  let assert Ok(reader) =
+    bag.open_with_access(
+      path,
+      slate.AutoRepair,
+      slate.ReadOnly,
+      key_decoder: decode.failure("", "accepted key"),
+      value_decoder: decode.string,
+    )
+  assert bag.lookup(reader, "key") == Error(both_field_errors())
+  let assert Ok(Nil) = bag.close(reader)
+  test_helper.cleanup(path)
+}
+
+pub fn duplicate_bag_lookup_preserves_both_field_errors_test() -> Nil {
+  let path = "test_ts_duplicate_bag_both_fields.dets"
+  let assert Ok(writer) =
+    duplicate_bag.open(
+      path,
+      key_decoder: decode.string,
+      value_decoder: decode.int,
+    )
+  let assert Ok(Nil) = duplicate_bag.insert(writer, "key", 42)
+  let assert Ok(Nil) = duplicate_bag.close(writer)
+  let assert Ok(reader) =
+    duplicate_bag.open_with(
+      path,
+      slate.NoRepair,
+      key_decoder: decode.failure("", "accepted key"),
+      value_decoder: decode.string,
+    )
+  assert duplicate_bag.lookup(reader, "key") == Error(both_field_errors())
+  let assert Ok(Nil) = duplicate_bag.close(reader)
+  test_helper.cleanup(path)
+}

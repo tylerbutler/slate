@@ -6,7 +6,7 @@
     close/1, insert/2, insert_new/2, insert_new_object/2,
     lookup/2, lookup_all/2, decode_pair/1, delete_key/2, delete_object/2, delete_all/1,
     member/2, sync/1, fold/3, to_list/1,
-    info_size/1, info_file_size/1, info_path/1, table_name/1,
+    info/1, info_size/1, info_file_size/1, info_path/1, table_name/1,
     is_dets_file/1, update_counter/3,
     canonicalize_path/1, canonicalize_open_path/1, translate_error/1
 ]).
@@ -507,6 +507,38 @@ to_list(Name) ->
     end.
 
 %% ── Info ────────────────────────────────────────────────────────────────
+
+%% OTP 27/29 resolve the name locally, then handle one info request: flush
+%% the write cache and obtain all these fields from the resulting head.
+%% No separate info/2 calls: they could observe different table states.
+info(Name) ->
+    try dets:info(table_name(Name)) of
+        undefined -> {error, table_does_not_exist};
+        {error, Reason} -> {error, translate_table_error(Name, Reason)};
+        Info when is_list(Info) -> table_info(Info);
+        Other -> {error, unexpected_error({dets_info, info, Other})}
+    catch
+        error:Reason -> {error, translate_table_error(Name, Reason)}
+    end.
+
+table_info(Info) ->
+    case {lists:keyfind(file_size, 1, Info),
+          lists:keyfind(size, 1, Info),
+          lists:keyfind(filename, 1, Info)} of
+        {{file_size, FileSize}, {size, ObjectCount}, {filename, Path}}
+                when is_integer(FileSize), FileSize >= 0,
+                     is_integer(ObjectCount), ObjectCount >= 0 ->
+            case Path of
+                _ when is_list(Path); is_binary(Path) ->
+                    case filename_to_utf8(Path) of
+                        {ok, FilePath} ->
+                            {ok, {table_info, FileSize, ObjectCount, FilePath}};
+                        {error, _} = Error -> Error
+                    end;
+                _ -> {error, unexpected_error({dets_info, filename, Path})}
+            end;
+        _ -> {error, unexpected_error({dets_info, info, Info})}
+    end.
 
 info_size(Name) ->
     info_integer(Name, size).
