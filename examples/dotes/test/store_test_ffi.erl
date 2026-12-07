@@ -3,7 +3,7 @@
          checkpoint/0, resume/1, last_writer/0, opening_owner/1,
          await_queued/1, close_attempts/0, assert_no_protocol_leaks/0,
          close/1, insert/2, delete_key/2, open_exclusive_set/3, ensure_loaded/0,
-         capture_output/1]).
+         capture_output/1, capture_error/1]).
 
 %% Test-only BEAM rewriting, following the root exclusive-session fixtures.
 %% Each installation runs in its own disposable VM. No production debug hooks,
@@ -294,6 +294,7 @@ cleanup(Path) ->
     end.
 
 main() ->
+    ok = application:set_env(dotes_store_test, disposable_vm, true),
     emit(ready),
     loop(undefined).
 
@@ -348,6 +349,34 @@ capture_output(Run) ->
         exit(Recorder, kill)
     end.
 
+%% standard_error is a named IO device, not the caller's group leader. Only
+%% main/0's disposable VM may temporarily replace its registration. Forward
+%% every real IO request to the original device, retaining the actual text.
+capture_error(Run) ->
+    {ok, true} = application:get_env(dotes_store_test, disposable_vm),
+    Original = whereis(standard_error),
+    true = is_pid(Original),
+    Recorder = spawn(fun() -> record_output(Original, []) end),
+    try
+        true = unregister(standard_error),
+        try
+            true = register(standard_error, Recorder),
+            try
+                nil = Run(),
+                Reference = make_ref(),
+                Recorder ! {finish, self(), Reference},
+                receive {Reference, Output} -> Output
+                after 5000 -> error(error_recorder_timeout) end
+            after
+                true = unregister(standard_error)
+            end
+        after
+            true = register(standard_error, Original)
+        end
+    after
+        exit(Recorder, kill)
+    end.
+
 record_output(Original, Acc) ->
     receive
         {io_request, From, ReplyAs, Request} ->
@@ -355,7 +384,10 @@ record_output(Original, Acc) ->
             From ! {io_reply, ReplyAs, Reply},
             record_output(Original, [output_text(Request) | Acc]);
         {finish, Caller, Reference} ->
-            Caller ! {Reference, unicode:characters_to_binary(lists:reverse(Acc))}
+            Caller ! {Reference, unicode:characters_to_binary(lists:reverse(Acc))},
+            %% Keep the named device alive until capture_error restores the
+            %% original registration; both capture helpers own final shutdown.
+            record_output(Original, Acc)
     end.
 
 output_text({put_chars, _Encoding, Chars}) -> Chars;

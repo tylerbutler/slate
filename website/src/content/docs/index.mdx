@@ -27,9 +27,13 @@ import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 gleam add slate
 ```
 
-DETS is part of OTP, so slate runs on Gleam's Erlang target. It does not support the JavaScript target.
+DETS is part of OTP, so slate runs on Gleam's Erlang target, not JavaScript. It suits persistent, key-based data that does not need a separate database service. Each table has a 2 GB file limit, and disk-backed reads are slower than ETS for frequent access. See [Limitations](/advanced/limitations/).
 
-## What it looks like
+**On this page:** [First success](#first-success) · [When to use DETS](#when-to-use-dets) · [Pick a table type](#pick-a-table-type) · [Next steps](#next-steps)
+
+For task help, see [Troubleshooting](/advanced/troubleshooting/) or [Error handling](/advanced/error-handling/).
+
+## First success
 
 This program stores a user's age in a file and reads it back. Your decoders check the stored data when you read it.
 
@@ -41,11 +45,20 @@ mkdir -p data
 
 ```gleam
 import gleam/dynamic/decode
+import gleam/int
+import gleam/io
 import gleam/result
 import slate
 import slate/set
 
 pub fn main() {
+  case read_age() {
+    Ok(age) -> io.println(int.to_string(age))
+    Error(error) -> io.println(slate.error_message(error))
+  }
+}
+
+fn read_age() -> Result(Int, slate.DetsError) {
   use users <- set.with_table(
     "data/users.dets",
     repair: slate.AutoRepair,
@@ -58,72 +71,66 @@ pub fn main() {
   )
   set.lookup(users, key: "alice")
 }
-// Ok(42), and the table is closed
+// Prints 42, and the table is closed
 ```
 
-Gleam's `use value <- function(...)` syntax passes the rest of the block as a callback. Here, `with_table` supplies `users` and attempts to close the table when the callback returns. The decoders define the key and value types expected from disk; `result.try` stops early if the insert fails.
+Gleam's `use value <- function(...)` syntax passes the rest of the block as a callback. Here, `with_table` supplies `users` and attempts to close the table when the callback returns. The decoders define the key and value types expected from disk; `result.try` stops early if an operation fails.
 
-Because the age is in a file, it stays there after the node restarts. Closing the table is what makes this reliable: an abnormal node shutdown can lose pending writes and leave the file needing repair. The [quick start](/quick-start/) runs this example and then reads the age in a new VM. The [table cleanup guide](/advanced/with-table/) explains cleanup and repair options.
+Because the age is in a file, it stays there after the node restarts. Closing the table flushes pending writes; an abnormal node shutdown can lose unflushed data or leave the file needing repair. If the program prints an error, see [Error handling](/advanced/error-handling/) or [Troubleshooting](/advanced/troubleshooting/). The [quick start](/quick-start/) reads the age in a new VM, and the [table cleanup guide](/advanced/with-table/) explains cleanup and repair options.
 
 ## When to use DETS
 
 DETS is between a plain file and a full database:
 
-<table class="slate-comparison">
+<table class="slate-comparison" role="table">
 	<caption class="sr-only">Storage approaches at a glance</caption>
-	<thead>
-		<tr>
+	<thead role="rowgroup">
+		<tr role="row">
 			<th scope="col">Approach</th>
 			<th scope="col">Setup</th>
-			<th scope="col">Persistence</th>
 			<th scope="col">Query capability</th>
 		</tr>
 	</thead>
-	<tbody>
-		<tr>
-			<td>JSON file</td>
-			<td data-label="Setup">File I/O and serialization</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">None</td>
+	<tbody role="rowgroup">
+		<tr role="row">
+			<th scope="row" role="rowheader">JSON file</th>
+			<td role="cell" data-label="Setup">File I/O and serialization</td>
+			<td role="cell" data-label="Queries">None</td>
 		</tr>
-		<tr>
-			<td><strong>DETS (slate)</strong></td>
-			<td data-label="Setup"><strong>Included in OTP; add slate for Gleam</strong></td>
-			<td data-label="Persistence"><strong>Yes</strong></td>
-			<td data-label="Queries"><strong>Key lookup, fold</strong></td>
+		<tr role="row">
+			<th scope="row" role="rowheader">DETS (slate)</th>
+			<td role="cell" data-label="Setup"><strong>Included in OTP; add slate for Gleam</strong></td>
+			<td role="cell" data-label="Queries"><strong>Key lookup, fold</strong></td>
 		</tr>
-		<tr>
-			<td>SQLite</td>
-			<td data-label="Setup">Embedded database library</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">Full SQL</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">SQLite</th>
+			<td role="cell" data-label="Setup">Embedded database library</td>
+			<td role="cell" data-label="Queries">Full SQL</td>
 		</tr>
-		<tr>
-			<td>Postgres</td>
-			<td data-label="Setup">Database server</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">Full SQL</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">Postgres</th>
+			<td role="cell" data-label="Setup">Database server</td>
+			<td role="cell" data-label="Queries">Full SQL</td>
 		</tr>
-		<tr>
-			<td>Mnesia</td>
-			<td data-label="Setup">Included in OTP; configure a schema</td>
-			<td data-label="Persistence">Yes</td>
-			<td data-label="Queries">Key lookup, query expressions</td>
+		<tr role="row">
+			<th scope="row" role="rowheader">Mnesia</th>
+			<td role="cell" data-label="Setup">Included in OTP; configure a schema</td>
+			<td role="cell" data-label="Queries">Key lookup, query expressions</td>
 		</tr>
 	</tbody>
 </table>
 
-Use DETS when you need persistent key lookup without a separate database service. This simplicity has limits: each table has a 2 GB file size limit, and disk-backed access is slower than ETS for frequent reads. See [Limitations](/advanced/limitations/).
+Choose a database instead if you need full SQL queries.
 
 ## Pick a table type
 
-The example above uses a set, because each user has one age. Other data has a different shape, so slate has three table types. They share a core API. Set and bag tables also provide `insert_new`, with different duplicate rules. Only set tables provide `update_counter`.
+The example uses a set because each user has one age. Choose a table based on how many values each key needs and whether duplicate pairs are allowed; all three types share a core API.
 
 <CardGrid>
 	<LinkCard
 		title="Set tables"
 		href="/guides/set-tables/"
-		description="One value per key. Inserting with an existing key replaces its value. Use for caches, configuration, and key lookup."
+		description="One value per key. Inserting with an existing key replaces its value. Use for configuration or a persistent cache with infrequent reads."
 	/>
 	<LinkCard
 		title="Bag tables"

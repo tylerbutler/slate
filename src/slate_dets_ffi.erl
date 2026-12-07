@@ -9,7 +9,8 @@
     member/2, sync/1, fold/3, to_list/1,
     info_size/1, info_file_size/1, info_path/1, table_name/1,
     is_dets_file/1, update_counter/3,
-    canonicalize_path/1, file_identity/1, same_file/2, translate_error/1
+    canonicalize_path/1, canonicalize_open_path/1,
+    file_identity/1, same_file/2, translate_error/1
 ]).
 
 -define(TABLE_NAME_POOL_SIZE, 4096).
@@ -49,11 +50,15 @@ open_exclusive_duplicate_bag(Path, Repair, Access) ->
     exclusive_open(Path, duplicate_bag, Repair, Access).
 
 exclusive_open(Path, Type, Repair, Access) ->
-    Filename = case os:type() of
-        {win32, _} -> unicode:characters_to_list(windows_dets_path(Path));
-        {unix, _} -> unicode:characters_to_list(Path)
+    DetsPath = case os:type() of
+        {win32, _} -> windows_dets_path(Path);
+        {unix, _} -> Path
     end,
-    do_open(Filename, Type, Repair, Access, true).
+    case filename_to_list(DetsPath) of
+        {ok, Filename} -> do_open(Filename, Type, Repair, Access, true);
+        {error, Encoding} ->
+            {error, unexpected_error({filename_encoding, Path, Encoding})}
+    end.
 
 %% Rust canonicalization uses extended drive paths; OTP filename normalization
 %% treats their prefix as a component and can turn them into drive-relative paths.
@@ -110,10 +115,13 @@ open_table(CanonicalPath, Options, Attempts) ->
     SelectedPath = case dets:info(Candidate, filename) of
         undefined -> CanonicalPath;
         Filename ->
-            OpenPath = canonicalize_open_path(Filename),
-            case same_file(OpenPath, CanonicalPath) of
-                true -> OpenPath;
-                false -> CanonicalPath
+            case canonicalize_open_path(Filename) of
+                {invalid_filename, _, _} -> CanonicalPath;
+                OpenPath ->
+                    case same_file(OpenPath, CanonicalPath) of
+                        true -> OpenPath;
+                        false -> CanonicalPath
+                    end
             end
     end,
     %% Reserve before starting DETS, so caller death cannot lose the selected
@@ -200,12 +208,17 @@ open_reserved(CanonicalPath, Options, Attempts, Token, Name) ->
                 undefined ->
                     open_table(CanonicalPath, Options, Attempts + 1);
                 OpenPath ->
-                    case same_file(canonicalize_open_path(OpenPath), CanonicalPath) of
-                        true ->
-                            %% OTP omits the filename for conflicting options.
-                            {error, {incompatible_arguments, CanonicalPath}};
-                        _ ->
-                            open_table(CanonicalPath, Options, Attempts + 1)
+                    case canonicalize_open_path(OpenPath) of
+                        {invalid_filename, _, _} ->
+                            open_table(CanonicalPath, Options, Attempts + 1);
+                        ExistingPath ->
+                            case same_file(ExistingPath, CanonicalPath) of
+                                true ->
+                                    %% OTP omits the filename for conflicting options.
+                                    {error, {incompatible_arguments, CanonicalPath}};
+                                false ->
+                                    open_table(CanonicalPath, Options, Attempts + 1)
+                            end
                     end
             end;
         {error, OpenReason} ->
@@ -278,7 +291,8 @@ same_file(First, Second) ->
         Identity -> Identity =:= file_identity(Second)
     end.
 
-%% Legacy Windows path-only fallback. Collapse "." and ".." segments so that
+%% Path-only fallback for Windows and foreign raw binary filenames.
+%% Collapse "." and ".." segments so that
 %% "./foo.dets" and "../cwd/foo.dets"
 %% resolve to the same canonical path.  Does NOT follow symlinks (the file
 %% may not exist yet).
@@ -288,14 +302,18 @@ normalize_path(AbsolutePath) ->
     %% paths as ["//", Server, Share | Rest]; the share is also an anchor.
     {Anchor, Rest} = case Parts of
         ["//", Server, Share | Tail] -> {["//", Server, Share], Tail};
+        [<<"//">>, Server, Share | Tail] -> {[<<"//">>, Server, Share], Tail};
         [Root | Tail] -> {[Root], Tail}
     end,
     filename:join(Anchor ++ normalize_parts(Rest, [])).
 
 normalize_parts([], Acc) -> lists:reverse(Acc);
 normalize_parts(["." | Rest], Acc) -> normalize_parts(Rest, Acc);
+normalize_parts([<<".">> | Rest], Acc) -> normalize_parts(Rest, Acc);
 normalize_parts([".." | Rest], [_ | Acc]) -> normalize_parts(Rest, Acc);
+normalize_parts([<<"..">> | Rest], [_ | Acc]) -> normalize_parts(Rest, Acc);
 normalize_parts([".." | Rest], []) -> normalize_parts(Rest, []);
+normalize_parts([<<"..">> | Rest], []) -> normalize_parts(Rest, []);
 normalize_parts([Part | Rest], Acc) -> normalize_parts(Rest, [Part | Acc]).
 
 table_name_for_path(CanonicalPath) ->
@@ -318,9 +336,14 @@ find_open_table_for_path([Name | Rest], CanonicalPath) ->
         undefined ->
             find_open_table_for_path(Rest, CanonicalPath);
         OpenPath ->
-            case same_file(canonicalize_open_path(OpenPath), CanonicalPath) of
-                true -> {ok, Name};
-                false -> find_open_table_for_path(Rest, CanonicalPath)
+            case canonicalize_open_path(OpenPath) of
+                {invalid_filename, _, _} ->
+                    find_open_table_for_path(Rest, CanonicalPath);
+                ExistingPath ->
+                    case same_file(ExistingPath, CanonicalPath) of
+                        true -> {ok, Name};
+                        false -> find_open_table_for_path(Rest, CanonicalPath)
+                    end
             end
     end.
 
@@ -342,19 +365,41 @@ allocate_table_name(CanonicalPath, Start, Attempts) ->
                 undefined ->
                     Name;
                 OpenPath ->
-                    case same_file(canonicalize_open_path(OpenPath), CanonicalPath) of
-                        true -> Name;
-                        false -> allocate_table_name(CanonicalPath, Start, Attempts + 1)
+                    case canonicalize_open_path(OpenPath) of
+                        {invalid_filename, _, _} ->
+                            allocate_table_name(CanonicalPath, Start, Attempts + 1);
+                        ExistingPath ->
+                            case same_file(ExistingPath, CanonicalPath) of
+                                true -> Name;
+                                false -> allocate_table_name(CanonicalPath, Start, Attempts + 1)
+                            end
                     end
             end
     end.
 
-%% DETS accepts/report filenames as Unicode lists or UTF-8 binaries. Decode
-%% reported binaries, unlike the intentionally byte-list legacy open input.
-canonicalize_open_path(Path) when is_binary(Path) ->
-    canonicalize_path(unicode:characters_to_list(Path));
-canonicalize_open_path(Path) when is_list(Path) ->
-    canonicalize_path(Path).
+%% Private Erlang identity boundary, also used by lifetime fences. Decode
+%% valid Unicode, unlike the intentionally byte-list legacy open input.
+%% Foreign binaries can be raw OS filenames: keep them binary so filename
+%% operations do not re-encode bytes as code points. Invalid lists have no
+%% Unicode filename identity; retain the input and conversion diagnostic.
+%% The invalid_filename diagnostic is not a path: reject it before same_file.
+canonicalize_open_path(Path) when is_binary(Path); is_list(Path) ->
+    case filename_to_list(Path) of
+        {ok, Filename} -> canonicalize_path(Filename);
+        {error, _Encoding} when is_binary(Path) ->
+            normalize_path(filename:absname(Path));
+        {error, Encoding} -> {invalid_filename, Path, Encoding}
+    end;
+canonicalize_open_path(Path) ->
+    {invalid_filename, Path, badarg}.
+
+filename_to_list(Path) ->
+    try unicode:characters_to_list(Path) of
+        Filename when is_list(Filename) -> {ok, Filename};
+        Encoding -> {error, Encoding}
+    catch
+        error:badarg -> {error, badarg}
+    end.
 
 table_name_atom(Index) ->
     %% Bounded atom creation: creates at most TABLE_NAME_POOL_SIZE atoms.
@@ -768,25 +813,39 @@ file_error_kind({error, Reason}) -> file_error_kind(Reason);
 file_error_kind(_) -> unexpected.
 
 contextual_file_error(Kind, Path, Reason) when is_binary(Path); is_list(Path) ->
-    case filename_to_utf8(Path) of
+    case filename_to_binary(Path) of
         {ok, Filename} -> contextual_error(Kind, {some, Filename}, Reason);
-        {error, Error} -> Error
+        {error, Encoding} ->
+            %% Do not replace the original storage failure with only the
+            %% conversion failure: both the raw path and reason are evidence.
+            unexpected_error({filename_encoding, Path, Encoding, {file_error, Path, Reason}})
     end;
 contextual_file_error(Kind, undefined, Reason) ->
     contextual_error(Kind, none, Reason);
 contextual_file_error(Kind, {From, To}, Reason) ->
     %% dets_utils:rename/2 reports both filenames. Neither alone identifies
     %% the failure, so retain the complete diagnostic rather than pick one.
-    contextual_error(Kind, none, {file_error, {From, To}, Reason}).
+    contextual_error(Kind, none, {file_error, {From, To}, Reason});
+contextual_file_error(_Kind, Path, Reason) ->
+    unexpected_error({file_error, Path, Reason}).
 
 contextual_error(Kind, Path, Reason) ->
     {Kind, {file_error_context, Path, format_reason(Reason)}}.
 
 %% OTP reports Unicode code points, even when open received a legacy byte list.
 filename_to_utf8(Path) ->
-    case unicode:characters_to_binary(Path) of
+    case filename_to_binary(Path) of
+        {ok, Filename} -> {ok, Filename};
+        {error, Encoding} ->
+            {error, unexpected_error({filename_encoding, Path, Encoding})}
+    end.
+
+filename_to_binary(Path) ->
+    try unicode:characters_to_binary(Path) of
         Filename when is_binary(Filename) -> {ok, Filename};
-        Error -> {error, unexpected_error({filename_encoding, Path, Error})}
+        Encoding -> {error, Encoding}
+    catch
+        error:badarg -> {error, badarg}
     end.
 
 table_name({slate_exclusive, Name}) -> Name;
@@ -807,12 +866,16 @@ unicode_error_paths({Kind, Path}) when (is_list(Path) orelse is_binary(Path)),
                                       Kind =:= keypos_mismatch orelse Kind =:= incompatible_arguments orelse
                                       Kind =:= no_more_space_on_file orelse Kind =:= not_a_dets_file orelse
                                       Kind =:= needs_repair) ->
-    {Kind, unicode:characters_to_binary(Path)};
+    {Kind, unicode_error_path(Path)};
 unicode_error_paths({error, Reason}) -> {error, unicode_error_paths(Reason)};
 unicode_error_paths(Reason) -> Reason.
 
 unicode_error_path(Path) when is_list(Path); is_binary(Path) ->
-    unicode:characters_to_binary(Path);
+    case filename_to_binary(Path) of
+        {ok, Filename} -> Filename;
+        %% Keep raw evidence for contextual_file_error/3, which checks it.
+        {error, _Encoding} -> Path
+    end;
 unicode_error_path(Path) -> Path.
 
 unexpected_error(Reason) ->

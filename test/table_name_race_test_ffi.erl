@@ -11,13 +11,22 @@ await_exclusive_coordination(Owner) ->
     await_exclusive_coordination(Owner, erlang:monotonic_time(millisecond) + 5000).
 
 await_exclusive_coordination(Owner, Deadline) ->
-    case process_info(Owner, monitors) of
+    Pending = case process_info(Owner, monitors) of
         {monitors, [{process, Guardian}]} when is_pid(Guardian) ->
-            await_coordination(Guardian);
+            State = sys:get_state(slate_dets_coordination),
+            case queued(Guardian, State) of
+                true -> nil;
+                false -> {coordination_not_reached, Guardian, State}
+            end;
         State ->
+            {guardian_not_started, State}
+    end,
+    case Pending of
+        nil -> nil;
+        Reason ->
             case erlang:monotonic_time(millisecond) < Deadline of
                 true -> timer:sleep(1), await_exclusive_coordination(Owner, Deadline);
-                false -> error({guardian_not_started, State})
+                false -> error(Reason)
             end
     end.
 
@@ -28,16 +37,7 @@ await_coordination(Pid) ->
 
 await_coordination(Pid, Deadline) ->
     State = sys:get_state(slate_dets_coordination),
-    #{resources := Resources, requests := Requests} = State,
-    Queued = lists:any(fun(#{waiters := Waiters}) ->
-        lists:any(fun(Token) ->
-            case maps:get(Token, Requests) of
-                {_, {Pid, _}} -> true;
-                _ -> false
-            end
-        end, queue:to_list(Waiters))
-    end, maps:values(Resources)),
-    case Queued of
+    case queued(Pid, State) of
         true -> nil;
         false ->
             case erlang:monotonic_time(millisecond) < Deadline of
@@ -45,6 +45,16 @@ await_coordination(Pid, Deadline) ->
                 false -> error({coordination_not_reached, Pid, State})
             end
     end.
+
+queued(Pid, #{resources := Resources, requests := Requests}) ->
+    lists:any(fun(#{waiters := Waiters}) ->
+        lists:any(fun(Token) ->
+            case maps:get(Token, Requests) of
+                {_, {Pid, _}} -> true;
+                _ -> false
+            end
+        end, queue:to_list(Waiters))
+    end, maps:values(Resources)).
 
 table_pid({_Type, Reference, _KeyDecoder, _ValueDecoder}) ->
     slate_exclusive_table_ffi:table_pid(Reference).

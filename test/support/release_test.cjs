@@ -47,7 +47,7 @@ function fixture(options = {}) {
           } };
         },
         getWorkflowRun: async () => ({ data: {
-          id: 42, path: ".github/workflows/release.yml",
+          id: 42, path: ".github/workflows/release.yml", head_sha: SHA,
           repository: { full_name: "test/slate" }, event: "workflow_dispatch", ...options.run,
         } }),
       },
@@ -203,6 +203,19 @@ test("publication cannot appoint replacement evidence, and failed Hex lookups bl
   ]) {
     const f = fixture(options);
     await assert.rejects(qualification(f), pattern);
+    assert.equal(f.writes.length, 0);
+  }
+});
+
+test("marker run revision must match before reservation, recording, or publication", async () => {
+  for (const head_sha of [OTHER, undefined]) {
+    for (const operation of [begin, qualification, verify]) {
+      const f = fixture({ statuses: [marker], run: { head_sha } });
+      await assert.rejects(operation(f), /marker run does not match/);
+      assert.equal(f.writes.length, 0);
+    }
+    const f = fixture({ hexError: 404, run: { head_sha } });
+    await assert.rejects(qualification(f), /marker run does not match/);
     assert.equal(f.writes.length, 0);
   }
 });

@@ -132,7 +132,7 @@ turns; their DETS handles do not remain open between sessions.
 
 The lock has its own requirements. Exclusive sessions require supported native
 code and an
-[allowed local filesystem](/installation/#exclusive-session-native-component).
+[allowed local filesystem](/advanced/exclusive-sessions/#exclusive-session-native-component).
 Network, FUSE, and overlay mounts are unsupported. Keep the directory namespace
 trusted and stable. Slate rejects hard-linked data and unsafe sidecars.
 Do not delete or replace the persistent sidecar while clients can start
@@ -166,10 +166,10 @@ a user-provided path. Apply your application's path and access rules separately.
 If one of these limits rules out DETS, another BEAM storage option can fit
 better. This table compares them:
 
-<table class="slate-comparison">
+<table class="slate-comparison" role="table">
   <caption class="sr-only">DETS compared with other BEAM storage options</caption>
-  <thead>
-    <tr>
+  <thead role="rowgroup">
+    <tr role="row">
       <th scope="col">Feature</th>
       <th scope="col">DETS (slate)</th>
       <th scope="col">ETS</th>
@@ -177,55 +177,55 @@ better. This table compares them:
       <th scope="col">Mnesia</th>
     </tr>
   </thead>
-  <tbody>
-    <tr>
-      <td>Persistence</td>
-      <td data-label="DETS (slate)">Disk</td>
-      <td data-label="ETS">Memory only</td>
-      <td data-label="SQLite">Disk</td>
-      <td data-label="Mnesia">Memory or disk, depending on table configuration</td>
+  <tbody role="rowgroup">
+    <tr role="row">
+      <th scope="row" role="rowheader">Persistence</th>
+      <td role="cell" data-label="DETS (slate)">Disk</td>
+      <td role="cell" data-label="ETS">Memory only</td>
+      <td role="cell" data-label="SQLite">Disk</td>
+      <td role="cell" data-label="Mnesia">Memory or disk, depending on table configuration</td>
     </tr>
-    <tr>
-      <td>Maximum size</td>
-      <td data-label="DETS (slate)">2 GB per file</td>
-      <td data-label="ETS">RAM</td>
-      <td data-label="SQLite">Depends on configuration and storage</td>
-      <td data-label="Mnesia">Depends on table type, configuration, and storage</td>
+    <tr role="row">
+      <th scope="row" role="rowheader">Maximum size</th>
+      <td role="cell" data-label="DETS (slate)">2 GB per file</td>
+      <td role="cell" data-label="ETS">RAM</td>
+      <td role="cell" data-label="SQLite">Depends on configuration and storage</td>
+      <td role="cell" data-label="Mnesia">Depends on table type, configuration, and storage</td>
     </tr>
-    <tr>
-      <td>Query capability</td>
-      <td data-label="DETS (slate)">Key lookup, fold</td>
-      <td data-label="ETS">Key lookup, match specs</td>
-      <td data-label="SQLite">Full SQL</td>
-      <td data-label="Mnesia">Match specs, QLC</td>
+    <tr role="row">
+      <th scope="row" role="rowheader">Query capability</th>
+      <td role="cell" data-label="DETS (slate)">Key lookup, fold</td>
+      <td role="cell" data-label="ETS">Key lookup, match specs</td>
+      <td role="cell" data-label="SQLite">Full SQL</td>
+      <td role="cell" data-label="Mnesia">Match specs, QLC</td>
     </tr>
-    <tr>
-      <td>Ordered keys</td>
-      <td data-label="DETS (slate)">No</td>
-      <td data-label="ETS">Yes (<code>ordered_set</code>)</td>
-      <td data-label="SQLite">Yes</td>
-      <td data-label="Mnesia">Yes</td>
+    <tr role="row">
+      <th scope="row" role="rowheader">Ordered keys</th>
+      <td role="cell" data-label="DETS (slate)">No</td>
+      <td role="cell" data-label="ETS">Yes (<code>ordered_set</code>)</td>
+      <td role="cell" data-label="SQLite">Yes</td>
+      <td role="cell" data-label="Mnesia">Yes</td>
     </tr>
-    <tr>
-      <td>Storage engine</td>
-      <td data-label="DETS (slate)">Included in OTP</td>
-      <td data-label="ETS">Included in OTP</td>
-      <td data-label="SQLite">Separate library</td>
-      <td data-label="Mnesia">Included in OTP</td>
+    <tr role="row">
+      <th scope="row" role="rowheader">Storage engine</th>
+      <td role="cell" data-label="DETS (slate)">Included in OTP</td>
+      <td role="cell" data-label="ETS">Included in OTP</td>
+      <td role="cell" data-label="SQLite">Separate library</td>
+      <td role="cell" data-label="Mnesia">Included in OTP</td>
     </tr>
-    <tr>
-      <td>Performance</td>
-      <td data-label="DETS (slate)">Depends on disk I/O and workload</td>
-      <td data-label="ETS">In-memory reads</td>
-      <td data-label="SQLite">Depends on workload</td>
-      <td data-label="Mnesia">Depends on configuration and workload</td>
+    <tr role="row">
+      <th scope="row" role="rowheader">Performance</th>
+      <td role="cell" data-label="DETS (slate)">Depends on disk I/O and workload</td>
+      <td role="cell" data-label="ETS">In-memory reads</td>
+      <td role="cell" data-label="SQLite">Depends on workload</td>
+      <td role="cell" data-label="Mnesia">Depends on configuration and workload</td>
     </tr>
-    <tr>
-      <td>Concurrent processes</td>
-      <td data-label="DETS (slate)">Serialized exclusive sessions on one host</td>
-      <td data-label="ETS">Single node</td>
-      <td data-label="SQLite">Multiple</td>
-      <td data-label="Mnesia">Distributed</td>
+    <tr role="row">
+      <th scope="row" role="rowheader">Concurrent processes</th>
+      <td role="cell" data-label="DETS (slate)">Serialized exclusive sessions on one host</td>
+      <td role="cell" data-label="ETS">Single node</td>
+      <td role="cell" data-label="SQLite">Multiple</td>
+      <td role="cell" data-label="Mnesia">Distributed</td>
     </tr>
   </tbody>
 </table>

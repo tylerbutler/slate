@@ -31,6 +31,8 @@ let assert Ok(table) = bag.open("data/tags.dets",
 
 Keep `table` for the following operations. For short-lived application tasks,
 use [`with_table`](/advanced/with-table/) to attempt cleanup when the callback returns.
+If independent OS processes share the file, all clients, including readers,
+must use [`with_exclusive_table`](#exclusive-sessions) instead.
 
 ## Inserting data
 
@@ -119,6 +121,30 @@ let assert Ok(count) = bag.fold(table, from: 0, with: fn(acc, _key, _value) {
 let assert Ok(n) = bag.size(table)
 ```
 
+### Handling decode errors with fold_results
+
+`fold` returns `Error(DecodeErrors(_))` when an entry does not match your
+decoders. Use `fold_results` to handle each entry's
+`Result(#(key, value), List(decode.DecodeError))` in the callback and continue
+through mixed-schema data. Collect the readable entries and decode errors
+separately so you can inspect both:
+
+```gleam
+let assert Ok(collected) =
+  bag.fold_results(table, from: #([], []), with: fn(acc, entry) {
+    case entry {
+      Ok(pair) -> #([pair, ..acc.0], acc.1)
+      Error(errors) -> #(acc.0, [errors, ..acc.1])
+    }
+  })
+```
+
+The callback returns the next accumulator, not a `Result` for traversal.
+`fold_results` visits each distinct key-value pair in an unspecified order
+and returns `Result(accumulator, slate.DetsError)`. Table failures still return
+an error, and callback exceptions propagate. Neither fold repairs or rewrites
+the data. See [decode-error diagnosis](/advanced/troubleshooting/#decodeerrors).
+
 ## Flushing writes
 
 The deletes and inserts above are not necessarily on disk yet. When they must
@@ -159,6 +185,37 @@ let assert Ok(Nil) = bag.close(table)
 
 Closing alone keeps the four entries for the next open. To discard all entries
 instead, call `bag.delete_all(table)` before closing.
+
+## Exclusive sessions
+
+For a file shared by independent OS processes, use `with_exclusive_table`.
+Run this separate example after closing the earlier handle:
+
+```gleam
+import gleam/dynamic/decode
+import slate
+import slate/bag
+import slate/exclusive
+
+use table <- bag.with_exclusive_table(
+  path: "data/tags.dets",
+  repair: slate.NoRepair, access: slate.ReadOnly,
+  wait: exclusive.WaitUpTo(1000),
+  key_decoder: decode.string, value_decoder: decode.string,
+)
+bag.lookup(table, key: "color")
+```
+
+The callback returns `Result(List(String), slate.DetsError)`; the helper
+returns `Result(List(String), exclusive.SessionError)`. `Ok(values)` confirms
+clean close and lock release. Keep the handle inside the callback, and do not
+reopen or close it yourself. Nested same-file sessions contend for ownership.
+
+All clients of the file, including readers, must use exclusive sessions.
+Even with `ReadOnly`, you need read and write permission on the
+`<resolved-data-path>.slate.lock` sidecar, plus directory write permission to
+create it if absent. See [exclusive sessions](/advanced/exclusive-sessions/)
+for acquisition waits, supported filesystems, and cleanup failures.
 
 ## Opening with options
 

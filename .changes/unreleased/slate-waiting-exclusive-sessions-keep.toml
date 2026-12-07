@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Waiting exclusive sessions keep their original file target.
+
+Relative table paths are captured against the invocation directory before ownership waits begin. Changes to the VM working directory no longer redirect a retry or its callback to a different file. Symlink and parent-directory traversal semantics are preserved."""

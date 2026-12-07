@@ -124,9 +124,14 @@ pub fn open_with_access(
   })
 }
 
-/// Close the table, flushing all pending writes to disk.
+/// Release this opener's reference to the table.
 ///
-/// The table handle must not be used after closing.
+/// The final close flushes all pending writes to disk. If another opener
+/// remains, a successful close does not guarantee a flush. Call `sync` and
+/// handle its result before closing if you need a flush before leaving
+/// your scope.
+///
+/// Do not use this table handle after closing.
 pub fn close(table: DuplicateBag(k, v)) -> Result(Nil, DetsError) {
   ffi_close(table.reference)
 }
@@ -135,7 +140,8 @@ pub fn close(table: DuplicateBag(k, v)) -> Result(Nil, DetsError) {
 ///
 /// By default, DETS saves the table after three minutes without table access.
 /// Call `sync` and handle its result when you need to write pending updates
-/// to disk before continuing.
+/// to disk before continuing. This also applies before `close` or before
+/// returning from a `with_table` callback if another opener remains.
 pub fn sync(table: DuplicateBag(k, v)) -> Result(Nil, DetsError) {
   ffi_sync(table.reference)
 }
@@ -152,6 +158,11 @@ pub fn sync(table: DuplicateBag(k, v)) -> Result(Nil, DetsError) {
 /// fails after a successful callback, returns the close error. If both fail,
 /// returns the callback error. If the callback raises, attempts close before
 /// re-raising the original exception.
+///
+/// Cleanup closes only this opener's reference. The final close flushes
+/// pending writes to disk. If another opener remains and you need a flush
+/// before leaving the callback, call `sync` and handle its result before
+/// returning.
 ///
 /// Keep the table handle within the callback; do not use it after cleanup.
 /// This cannot guarantee cleanup if the process is killed.
@@ -186,6 +197,7 @@ pub fn with_table(
 /// All clients, including readers, must participate. Ownership covers open,
 /// repair, the callback, and clean close. `wait` limits acquisition only.
 /// Keep the handle within the callback; do not reopen or manually close it.
+/// A nested same-file session contends for ownership.
 /// Callback errors do not roll back writes. Exceptions are re-raised after
 /// cleanup; cleanup failures are logged. Unconfirmed cleanup can retain
 /// ownership until VM exit.
@@ -193,6 +205,24 @@ pub fn with_table(
 /// Requires the native component and a qualified local filesystem. Symlinks
 /// are resolved; hard-linked data and unsafe sidecars are rejected. Data paths
 /// and persistent sidecars must remain stable while clients can run sessions.
+///
+/// `ReadOnly` still requires read and write permission on
+/// `<resolved-data-path>.slate.lock`, plus directory write permission to create
+/// that sidecar if absent. It limits writes to the DETS table, not the sidecar.
+///
+/// ```gleam
+/// import gleam/dynamic/decode
+/// import slate.{NoRepair, ReadOnly}
+/// import slate/duplicate_bag
+/// import slate/exclusive
+///
+/// use table <- duplicate_bag.with_exclusive_table(
+///   path: "data/events.dets", repair: NoRepair, access: ReadOnly,
+///   wait: exclusive.WaitUpTo(1000),
+///   key_decoder: decode.string, value_decoder: decode.string,
+/// )
+/// duplicate_bag.lookup(table, key: "click")
+/// ```
 pub fn with_exclusive_table(
   path path: String,
   repair repair: RepairPolicy,

@@ -200,14 +200,107 @@ checks the opened file's filesystem and mount identity before accepting it.
 The sidecar persists across sessions and repair. Its presence does not mean
 an owner exists; the OS lock determines ownership.
 
+Even with `access: slate.ReadOnly`, you need read and write permission on
+`<resolved-data-path>.slate.lock`. If the sidecar does not exist, you also need
+write permission on the parent directory to create it. `ReadOnly` limits writes
+to the DETS table; Slate opens the sidecar for reading and writing in either
+access mode. A readable DETS file alone is not enough. Sidecar permission
+failures return `AcquisitionFailed(OsFailure(context))` before DETS opens.
+
 Keep the namespace trusted and stable. Do not rename, replace, or remove data
 paths or sidecars, or create new links while clients can start sessions.
 Hostile concurrent namespace mutation is outside the support contract.
 
-Use only the [native release targets and allowed local filesystems](/installation/#exclusive-session-native-component).
-Network, FUSE, and overlay mounts are unsupported. This protocol has same-host
-scope. An escript needs the native companion directory described in
-[installation](/installation/#erlang-shipments-and-escripts).
+Use only the native release targets and allowed local filesystems listed below.
+
+## Exclusive-session native component
+
+Hex releases include the native files for these targets:
+
+| OS | Architecture | Baseline | Allowed filesystems |
+|----|--------------|----------|---------------------|
+| Linux | x64, ARM64 | glibc 2.35+, kernel 5.8+ | Local ext2/3/4, tmpfs |
+| macOS | x64, ARM64 | macOS 15+ | Local APFS |
+| Windows | x64 | Windows Server 2022 / Windows 10+ with the MSVC runtime | Fixed-drive NTFS |
+
+Release CI must pass independent-VM and package-loading proofs on all five
+targets before publishing. The native component uses Rust standard-library
+locks through Rustler, and it requires NIF ABI 2.17 (OTP 26+).
+
+Unsupported platforms or filesystems return typed acquisition errors, and
+Slate does not open the table without a lock. Musl Linux, network mounts,
+FUSE, overlay filesystems, and other unqualified types are unsupported.
+
+The lock coordinates processes on one host only, so use a local filesystem.
+Sharing a network volume or a sidecar between hosts does not extend the
+support contract. Keep the data directory
+trusted and stable, and keep the sidecar beside the data file. tmpfs loses its
+contents on host restart; use persistent storage for data you must retain.
+On Linux, mount the containing directory rather than individual data or
+sidecar files. Slate requires kernel mount-identity metadata and rejects
+file mount points, including bind-mounted files.
+
+### Source checkouts
+
+A source checkout has no prebuilt native files, so you build them yourself.
+Install Rust/Cargo 1.91 with your native linker, then run:
+
+```sh
+just native-build
+```
+
+The crate pins its Rust toolchain and dependencies under
+`priv/slate_lock/source/`. The build copies the native library to
+`priv/slate_lock/<target>/`. If you use an extracted Hex source package instead
+of a checkout, run `escript priv/slate_lock/source/build.escript`.
+Source builds need no Elixir runtime. Normal Hex consumers need no Rust compiler
+and do not download native code at runtime.
+
+### Erlang shipments and escripts
+
+The native files must travel with your application when you deploy it.
+`gleam export erlang-shipment` copies the application's `priv` directory.
+Keep it in the shipment when you move or deploy the application.
+
+`gleam export escript` does **not** include native files. Copy the target's
+library from Slate's `priv/slate_lock/<target>/` and the native `licenses/`
+directory to a companion directory:
+
+```text
+my-cli
+slate_native/
+  x86_64-linux-gnu/
+    slate_lock.so
+  licenses/
+    THIRD_PARTY_NOTICES.txt
+    manifest.json
+    rust/
+      ...
+```
+
+Copy the complete `licenses/` directory. The crate notice file contains full
+license texts and attribution; the `rust/` directory contains separate Rust
+runtime notices.
+
+Use `slate_lock.so` for Linux/macOS or `slate_lock.dll` for Windows. For a CLI
+that runs on more than one target, include each target directory. Slate finds
+`slate_native` beside the script when you launch the script with an absolute
+path. This lookup does not depend on later changes to the current working
+directory. For example, on Unix:
+
+```sh
+escript "$(pwd)/my-cli"
+```
+
+Relative launches, such as `escript ./my-cli` or `escript bin/my-cli`, return
+`NativeUnavailable` for exclusive sessions. Slate loads native code lazily and
+cannot safely recover the launch directory after a cwd change. Use an absolute
+script path, even if your application does not change its cwd.
+
+Keep the script and companion directory together when you relocate them, and
+keep both in a trusted installation directory. A missing or incompatible
+library also returns `NativeUnavailable`. Other APIs remain usable because
+only exclusive sessions load native code.
 
 ## Open and close overhead
 
