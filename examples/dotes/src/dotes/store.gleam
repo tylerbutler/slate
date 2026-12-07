@@ -21,6 +21,8 @@ pub type Note {
 }
 
 /// A historical revision of a note's body.
+/// `edited_at` records the archive time in Unix seconds. Edits within the same
+/// second can share a timestamp, so it cannot establish their edit order.
 pub type Revision {
   Revision(body: String, edited_at: Int)
 }
@@ -421,6 +423,7 @@ pub fn get_note(store: Store, id: Int) -> Result(Note, Error) {
 
 /// Read one detail snapshot in the owner. A missing note remains the primary
 /// error; failed supplementary reads do not hide a readable note.
+/// History has no chronological or edit-order guarantee, as in `get_history`.
 pub fn get_detail(store: Store, id: Int) -> Result(Detail, Error) {
   use store <- call(store)
   use note <- result.try(set.lookup(store.notes, key: id))
@@ -452,6 +455,11 @@ pub fn get_tags(store: Store, id: Int) -> Result(List(String), Error) {
 }
 
 /// Get edit history for a note.
+///
+/// Preserves old bodies in duplicate-bag lookup order, without a chronological
+/// or edit-order guarantee. Timestamps have second precision; sorting by them
+/// cannot order edits within the same second. An edit-order guarantee would
+/// require a separate ordering key.
 pub fn get_history(store: Store, id: Int) -> Result(List(Revision), Error) {
   use store <- call(store)
   duplicate_bag.lookup(store.history, key: id)
