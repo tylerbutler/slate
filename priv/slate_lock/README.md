@@ -22,6 +22,15 @@ publishing. Keep this directory in an Erlang shipment. Escripts need a
 The registry lives in the loaded module, so do not hot-reload or unload the
 native module while sessions or quarantined locks exist.
 
+Use a trusted directory for exclusive sessions. On Unix, Slate requires the
+sidecar's owner to match the process's effective user ID. It checks the
+sidecar's opened identity against its path before and after acquiring the
+lock. Data-file checks use the opened descriptor; Unix opens use
+`O_NONBLOCK | O_NOFOLLOW` so a FIFO cannot wait for a writer during validation.
+These checks do not protect against hostile directory changes. DETS opens
+the data path itself and exposes no supported API to compare its opened
+descriptor's identity with the file Slate checked.
+
 Native binaries include code from Rust crates and the Rust runtime, so their
 notices travel with them. `licenses/THIRD_PARTY_NOTICES.txt` contains full
 license texts and attribution
