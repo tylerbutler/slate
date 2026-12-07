@@ -1,6 +1,8 @@
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
+import gleam/result
+import gleam/string
 import slate
 import slate/exclusive
 import slate/internal/exclusive_session
@@ -165,6 +167,106 @@ pub fn exclusive_session_with_close_retries_raised_close_test() -> Nil {
   assert process.receive(attempts, 0) == Ok(Nil)
   assert process.receive(attempts, 0) == Error(Nil)
 }
+
+pub fn exclusive_session_wait_keeps_invocation_target_test() -> Nil {
+  let callbacks = process.new_subject()
+  let #(result, _, _) =
+    with_waiting_target(False, fn(path, milliseconds) {
+      set.with_exclusive_table(
+        path:,
+        repair: slate.NoRepair,
+        access: slate.ReadWrite,
+        wait: exclusive.WaitUpTo(milliseconds),
+        key_decoder: decode.string,
+        value_decoder: decode.int,
+        callback: fn(_) {
+          process.send(callbacks, Nil)
+          Ok(Nil)
+        },
+      )
+    })
+  assert result == Error(exclusive.AcquisitionFailed(exclusive.TimedOut))
+  assert process.receive(callbacks, 0) == Error(Nil)
+}
+
+pub fn exclusive_session_retry_acquires_original_target_test() -> Nil {
+  let #(result, original, _) =
+    with_waiting_target(True, fn(path, milliseconds) {
+      set.with_exclusive_table(
+        path:,
+        repair: slate.NoRepair,
+        access: slate.ReadWrite,
+        wait: exclusive.WaitUpTo(milliseconds),
+        key_decoder: decode.string,
+        value_decoder: decode.int,
+        callback: fn(table) {
+          use info <- result.try(set.info(table))
+          Ok(info.file_path)
+        },
+      )
+    })
+  assert result == Ok(original)
+}
+
+pub fn exclusive_session_capture_preserves_absolute_target_test() -> Nil {
+  with_capture_symlink(fn(_, target) {
+    assert capture_path(target) == Ok(target)
+  })
+}
+
+pub fn exclusive_session_capture_preserves_symlink_parent_test() -> Nil {
+  with_capture_symlink(fn(path, target) {
+    let assert Ok(captured) = capture_path(path)
+    assert string.ends_with(captured, "/link/../cache.dets")
+    let assert Ok(Nil) =
+      set.with_exclusive_table(
+        path:,
+        repair: slate.NoRepair,
+        access: slate.ReadWrite,
+        wait: exclusive.Immediate,
+        key_decoder: decode.string,
+        value_decoder: decode.int,
+        callback: fn(table) { set.insert(table, "key", 42) },
+      )
+    let assert Ok(42) =
+      set.with_exclusive_table(
+        path: target,
+        repair: slate.NoRepair,
+        access: slate.ReadOnly,
+        wait: exclusive.Immediate,
+        key_decoder: decode.string,
+        value_decoder: decode.int,
+        callback: fn(table) { set.lookup(table, "key") },
+      )
+    Nil
+  })
+}
+
+pub fn exclusive_session_capture_windows_volume_test() -> Nil {
+  assert check_windows_path_anchoring() == True
+}
+
+pub fn exclusive_session_fixture_preserves_cleanup_exception_test() -> Nil {
+  assert check_scope_cleanup_exception() == True
+}
+
+@external(erlang, "exclusive_session_test_ffi", "check_windows_path_anchoring")
+fn check_windows_path_anchoring() -> Bool
+
+@external(erlang, "exclusive_session_test_ffi", "check_scope_cleanup_exception")
+fn check_scope_cleanup_exception() -> Bool
+
+@external(erlang, "slate_exclusive_table_ffi", "capture_path")
+fn capture_path(path: String) -> Result(String, exclusive.LockError)
+
+@external(erlang, "exclusive_session_test_ffi", "with_waiting_target")
+fn with_waiting_target(
+  release_a: Bool,
+  callback: fn(String, Int) -> a,
+) -> #(a, String, String)
+
+@external(erlang, "exclusive_session_test_ffi", "with_capture_symlink")
+fn with_capture_symlink(callback: fn(String, String) -> a) -> a
 
 @external(erlang, "exclusive_session_test_ffi", "with_trace")
 fn with_trace(callback: fn() -> a) -> #(a, Bool)
