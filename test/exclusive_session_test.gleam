@@ -215,9 +215,12 @@ pub fn exclusive_session_capture_preserves_absolute_target_test() -> Nil {
 }
 
 pub fn exclusive_session_capture_preserves_symlink_parent_test() -> Nil {
-  with_capture_symlink(fn(path, target) {
+  with_capture_symlink(fn(path, _) {
+    let assert Ok(Nil) = ensure_native_loaded()
+    let assert Ok(target) = native_resolve(path)
     let assert Ok(captured) = capture_path(path)
     assert string.ends_with(captured, "/link/../cache.dets")
+    assert native_resolve(captured) == Ok(target)
     let assert Ok(Nil) =
       set.with_exclusive_table(
         path:,
@@ -258,6 +261,12 @@ fn check_scope_cleanup_exception() -> Bool
 
 @external(erlang, "slate_exclusive_table_ffi", "capture_path")
 fn capture_path(path: String) -> Result(String, exclusive.LockError)
+
+@external(erlang, "slate_lock_nif", "ensure_loaded")
+fn ensure_native_loaded() -> Result(Nil, exclusive.LockError)
+
+@external(erlang, "slate_lock_nif", "resolve")
+fn native_resolve(path: String) -> Result(String, exclusive.LockError)
 
 @external(erlang, "exclusive_session_test_ffi", "with_waiting_target")
 fn with_waiting_target(
