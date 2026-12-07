@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Cleanup closes remain available after coordination service failure.
+
+Closing an open table still attempts DETS cleanup when the coordination service is unavailable, instead of returning before cleanup. New opens remain blocked after lifetime service failure until the VM restarts."""

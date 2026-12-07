@@ -25,6 +25,15 @@
 //// Use `fold_results` to handle each entry's decode result in the callback,
 //// for example while reading a file with mixed schemas.
 ////
+//// ## Trusted table files
+////
+//// Open table files only from trusted writers. OTP DETS decodes stored Erlang
+//// terms with `binary_to_term` without the `[safe]` option, before Gleam
+//// decoders run. An attacker-written `.dets` file can create atoms that remain
+//// for the life of the VM. Compressed terms can also expand during `lookup`,
+//// `to_list`, or `fold` and exhaust memory. Gleam decoders and `is_dets_file`
+//// do not make an untrusted file safe to read.
+////
 //// ## Quick start
 ////
 //// ```gleam

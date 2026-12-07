@@ -289,11 +289,15 @@ mutate(Name, Work) ->
     end.
 
 close(Name) ->
-    %% The outer path acquisition can fail before reaching the mutation gate.
-    try close_coordinated(Name)
+    close_coordinated(Name).
+
+close_gate(Resource, Work) ->
+    try coordinated(Resource, Work)
     catch
-        error:{slate_dets_coordination_unavailable, _} = Reason ->
-            {error, translate_table_error(Name, Reason)}
+        %% Service loss permanently blocks new opens/writes, but must not
+        %% strand existing DETS owners. Run cleanup in this caller, without
+        %% restarting admission or releasing any lifetime reservation early.
+        error:{slate_dets_coordination_unavailable, _} -> Work()
     end.
 
 close_coordinated(Name) ->
@@ -302,9 +306,11 @@ close_coordinated(Name) ->
     Path = try slate_dets_lifetime:path(table_name(Name))
            catch error:{slate_dets_lifetime_unavailable, _} -> error
            end,
-    Work = fun() -> mutate(Name, fun() -> close_lifetime(Name) end) end,
+    Work = fun() ->
+        close_gate({mutation, table_name(Name)}, fun() -> close_lifetime(Name) end)
+    end,
     case Path of
-        {ok, CanonicalPath} -> coordinated({open, CanonicalPath}, Work);
+        {ok, CanonicalPath} -> close_gate({open, CanonicalPath}, Work);
         %% A lost registry prevents ALL new opens, but must not prevent cleanup.
         error -> Work()
     end.
