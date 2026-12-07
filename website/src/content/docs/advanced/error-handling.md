@@ -207,6 +207,33 @@ Use `exclusive.error_code` and `exclusive.error_message`, rather than
 classifiers omit paths and native diagnostic details. The cleanup code is
 `"exclusive_cleanup_failed"`.
 
+The [exclusive-session code and message reference](/advanced/troubleshooting/#exclusive-session-error-code-reference)
+lists all acquisition codes and the cleanup code. Open and callback failures
+use the corresponding DETS code and message; cleanup failures use the cleanup
+code even when they retain a primary error.
+
+```gleam
+import gleam/io
+import slate/exclusive
+
+case session_result {
+  Ok(value) -> Ok(value)
+  Error(error) -> {
+    io.println(
+      "[slate:" <> exclusive.error_code(error) <> "] "
+      <> exclusive.error_message(error),
+    )
+    Error(error)
+  }
+}
+```
+
+Return the error after reporting it. A cleanup failure does not confirm that
+you can reopen the file. For `AcquisitionFailed(OsFailure(context))`, check
+sidecar access permissions in trusted diagnostics: `ReadOnly` sessions still
+need read and write access to the sidecar, and directory write permission
+to create it. See [sidecar requirements](/advanced/exclusive-sessions/#paths-sidecars-and-filesystem-limits).
+
 Slate re-raises callback exceptions after cleanup. It sends cleanup failures
 to Erlang Logger on exception or caller-death paths that cannot return a
 normal result. See [exclusive sessions](/advanced/exclusive-sessions/) for

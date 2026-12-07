@@ -27,6 +27,8 @@ let assert Ok(table) = set.open("data/users.dets",
 
 Keep `table` for the following operations. For short-lived application tasks,
 use [`with_table`](/advanced/with-table/) to attempt cleanup when the callback returns.
+If independent OS processes share the file, all clients, including readers,
+must use [`with_exclusive_table`](#exclusive-sessions) instead.
 
 ## Inserting data
 
@@ -105,6 +107,30 @@ let assert Ok(total) = set.fold(table, from: 0, with: fn(acc, _key, value) {
 let assert Ok(count) = set.size(table)
 ```
 
+### Handling decode errors with fold_results
+
+`fold` returns `Error(DecodeErrors(_))` when an entry does not match your
+decoders. Use `fold_results` to handle each entry's
+`Result(#(key, value), List(decode.DecodeError))` in the callback and continue
+through mixed-schema data. Collect the readable entries and decode errors
+separately so you can inspect both:
+
+```gleam
+let assert Ok(collected) =
+  set.fold_results(table, from: #([], []), with: fn(acc, entry) {
+    case entry {
+      Ok(pair) -> #([pair, ..acc.0], acc.1)
+      Error(errors) -> #(acc.0, [errors, ..acc.1])
+    }
+  })
+```
+
+The callback returns the next accumulator, not a `Result` for traversal.
+`fold_results` returns `Result(accumulator, slate.DetsError)`; table failures
+still return an error. Callback exceptions propagate. Neither fold repairs or
+rewrites the data, and entry order is unspecified. See
+[decode-error diagnosis](/advanced/troubleshooting/#decodeerrors).
+
 ## Atomic counters
 
 Carol has a birthday. You could look up her age, add one, and insert the
@@ -160,6 +186,37 @@ let assert Ok(Nil) = set.close(table)
 
 Closing alone keeps Carol and Charlie for the next open. To discard all
 entries instead, call `set.delete_all(table)` before closing.
+
+## Exclusive sessions
+
+For a file shared by independent OS processes, use `with_exclusive_table`.
+Run this separate example after closing the earlier handle:
+
+```gleam
+import gleam/dynamic/decode
+import slate
+import slate/exclusive
+import slate/set
+
+use table <- set.with_exclusive_table(
+  path: "data/users.dets",
+  repair: slate.NoRepair, access: slate.ReadOnly,
+  wait: exclusive.WaitUpTo(1000),
+  key_decoder: decode.string, value_decoder: decode.int,
+)
+set.lookup(table, key: "carol")
+```
+
+The callback returns `Result(Int, slate.DetsError)`; the helper returns
+`Result(Int, exclusive.SessionError)`. `Ok(value)` confirms clean close and
+lock release. Keep the handle inside the callback, and do not reopen or close
+it yourself. Nested same-file sessions contend for ownership.
+
+All clients of the file, including readers, must use exclusive sessions.
+Even with `ReadOnly`, you need read and write permission on the
+`<resolved-data-path>.slate.lock` sidecar, plus directory write permission to
+create it if absent. See [exclusive sessions](/advanced/exclusive-sessions/)
+for acquisition waits, supported filesystems, and cleanup failures.
 
 ## Opening with options
 

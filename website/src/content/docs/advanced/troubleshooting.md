@@ -308,6 +308,40 @@ for the seven constructors that contain `FileErrorContext`.
 | `DecodeErrors(_)` | `"decode_error"` | Data on disk did not match the expected Gleam types. |
 | `UnexpectedError(_)` | `"unexpected_error"` | An unexpected DETS error occurred. |
 
+### Exclusive-session error code reference
+
+For `exclusive.SessionError`, use `exclusive.error_code` and
+`exclusive.error_message`. These helpers omit paths and native diagnostic
+details. Match codes for programmatic handling; message text may change.
+The variants below belong to `slate/exclusive`.
+
+| Error | Code | Message |
+|-------|------|---------|
+| `AcquisitionFailed(Busy)` | `"lock_busy"` | Another session owns the table. |
+| `AcquisitionFailed(TimedOut)` | `"lock_timed_out"` | The table ownership wait expired. |
+| `AcquisitionFailed(InvalidWait(_))` | `"invalid_lock_wait"` | The ownership wait must not be negative. |
+| `AcquisitionFailed(UnsupportedPlatform(_))` | `"lock_unsupported_platform"` | Exclusive table sessions are not supported on this platform. |
+| `AcquisitionFailed(UnsupportedFilesystem(_))` | `"lock_unsupported_filesystem"` | Exclusive table sessions are not supported on this filesystem. |
+| `AcquisitionFailed(NativeUnavailable(_))` | `"lock_native_unavailable"` | The native table lock component could not be loaded. |
+| `AcquisitionFailed(UnsafeAlias(_))` | `"lock_unsafe_alias"` | The table or lock path has an unsafe alias. |
+| `AcquisitionFailed(OsFailure(_))` | `"lock_os_failure"` | A native table lock operation failed. |
+| `CleanupFailed(_, _)` | `"exclusive_cleanup_failed"` | Table cleanup failed. Ownership may remain until the VM exits. |
+
+For `SessionFailed(OpenFailure(error))` and
+`SessionFailed(CallbackFailure(error))`, the helpers return the
+`slate.error_code(error)` and `slate.error_message(error)` values from the
+DETS reference above. For `SessionFailed(AcquisitionFailure(error))`, they
+return the same values as `AcquisitionFailed(error)`. A `CleanupFailed` result
+uses `"exclusive_cleanup_failed"` even when it retains a primary failure.
+
+For `"lock_os_failure"`, check trusted diagnostics and sidecar permissions.
+Even a `ReadOnly` session needs read and write permission on
+`<resolved-data-path>.slate.lock`, plus directory write permission to create
+it if absent. For `"exclusive_cleanup_failed"`, stop using the file in the
+surviving VM; do not delete its sidecar or retry an unlocked open. See
+[exclusive-session errors](/advanced/error-handling/#exclusive-session-errors)
+and [ownership requirements](/advanced/exclusive-sessions/).
+
 ### Example: structured error handling
 
 This example uses both helpers in the log line, then matches the variant to

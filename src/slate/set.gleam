@@ -214,6 +214,24 @@ pub fn with_table(
 /// Requires the native lock component and a qualified local filesystem.
 /// Symlinks are resolved; hard-linked data files and unsafe sidecars are rejected.
 /// Do not replace data paths or sidecars while clients can start sessions.
+///
+/// `ReadOnly` still requires read and write permission on
+/// `<resolved-data-path>.slate.lock`, plus directory write permission to create
+/// that sidecar if absent. It limits writes to the DETS table, not the sidecar.
+///
+/// ```gleam
+/// import gleam/dynamic/decode
+/// import slate.{NoRepair, ReadOnly}
+/// import slate/exclusive
+/// import slate/set
+///
+/// use table <- set.with_exclusive_table(
+///   path: "data/cache.dets", repair: NoRepair, access: ReadOnly,
+///   wait: exclusive.WaitUpTo(1000),
+///   key_decoder: decode.string, value_decoder: decode.string,
+/// )
+/// set.lookup(table, key: "key")
+/// ```
 pub fn with_exclusive_table(
   path path: String,
   repair repair: RepairPolicy,
