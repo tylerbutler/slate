@@ -172,6 +172,12 @@ termination can still leave files needing repair.
 If tags or history cannot load, the interfaces keep readable note content and
 successful sections visible and show an error for each failed section.
 
+List screens keep only note IDs, titles, and creation times. The store projects
+these summaries during its fold; the caller sorts them by ID after the owner
+replies. Opening a detail view loads the full body through `get_detail`.
+`list_notes` remains available for callers that need full notes and uses the
+same caller-side sort.
+
 If a note record cannot be decoded, the interfaces list the readable notes
 and report how many records could not be read. CLI `show` writes that warning
 to standard error and exits with status 1. An unreadable record is not an empty

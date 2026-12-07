@@ -1,6 +1,6 @@
 import dotes/lifecycle
 import dotes/request
-import dotes/store.{type Note, type Revision, type Store}
+import dotes/store.{type Note, type NoteSummary, type Revision, type Store}
 import gleam/bytes_tree
 import gleam/erlang/application
 import gleam/erlang/process.{type Selector, type Subject}
@@ -48,7 +48,7 @@ pub type Model {
     request: request.Id,
     pending_action: Option(Message),
     screen: Screen,
-    notes: List(#(Int, Note)),
+    notes: List(#(Int, NoteSummary)),
     listing_warning: Option(String),
     detail_note: Result(Note, Nil),
     detail_tags: Result(List(String), store.Error),
@@ -64,7 +64,7 @@ pub type Model {
 /// Input events and note-specific effect results.
 pub type Message {
   // Async results
-  NotesLoaded(request.Id, Result(store.NoteListing, String))
+  NotesLoaded(request.Id, Result(store.Listing(NoteSummary), String))
   NoteDetailLoaded(request.Id, Int, Result(store.Detail, String))
   NoteCreated(request.Id, Result(Int, String))
   NoteUpdated(request.Id, Int, Result(Nil, String))
@@ -370,7 +370,7 @@ pub fn init(store: Store) -> #(Model, Effect(Message)) {
 
 fn load_notes_effect(store: Store, context: request.Id) -> Effect(Message) {
   effect.from(fn(dispatch) {
-    case store.list_notes(store) {
+    case store.list_note_summaries(store) {
       Ok(notes) -> dispatch(NotesLoaded(context, Ok(notes)))
       Error(error) ->
         dispatch(NotesLoaded(context, Error(store.error_message(error))))

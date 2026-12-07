@@ -22,16 +22,25 @@ pub type Note {
   Note(title: String, body: String, created_at: Int)
 }
 
-/// Readable notes and the decode failures from the same traversal.
-pub type NoteListing {
+/// A list row without the note body. The listing pairs it with its note ID.
+pub type NoteSummary {
+  NoteSummary(title: String, created_at: Int)
+}
+
+/// Readable records and the decode failures from the same traversal.
+pub type Listing(note) {
   NoteListing(
-    notes: List(#(Int, Note)),
+    notes: List(#(Int, note)),
     decode_errors: List(List(decode.DecodeError)),
   )
 }
 
+/// A listing that retains full notes for callers that need their bodies.
+pub type NoteListing =
+  Listing(Note)
+
 /// Safe display text for a partial listing, without stored values or paths.
-pub fn listing_warning(listing: NoteListing) -> Option(String) {
+pub fn listing_warning(listing: Listing(note)) -> Option(String) {
   case listing.decode_errors {
     [] -> None
     errors ->
@@ -481,14 +490,32 @@ pub fn get_detail(store: Store, id: Int) -> Result(Detail, Error) {
 /// List readable notes sorted by ID, with each malformed record's decode errors.
 /// A storage traversal failure remains an error, not a partial listing.
 pub fn list_notes(store: Store) -> Result(NoteListing, Error) {
-  use store <- call(store)
+  list_projected_notes(store, fn(note) { note })
+}
+
+/// List summaries sorted by ID, with each malformed record's decode errors.
+/// Project during the owner's fold, then sort in the calling process.
+/// A malformed body still makes the record unreadable, as in `list_notes`.
+pub fn list_note_summaries(store: Store) -> Result(Listing(NoteSummary), Error) {
+  list_projected_notes(store, fn(note) {
+    NoteSummary(title: note.title, created_at: note.created_at)
+  })
+}
+
+fn list_projected_notes(
+  store: Store,
+  project: fn(Note) -> note,
+) -> Result(Listing(note), Error) {
   use listing <- result.try(
-    set.fold_results(store.notes, NoteListing([], []), fn(acc, entry) {
-      case entry {
-        Ok(note) -> NoteListing(..acc, notes: [note, ..acc.notes])
-        Error(errors) ->
-          NoteListing(..acc, decode_errors: [errors, ..acc.decode_errors])
-      }
+    call(store, fn(tables) {
+      set.fold_results(tables.notes, NoteListing([], []), fn(acc, entry) {
+        case entry {
+          Ok(#(id, note)) ->
+            NoteListing(..acc, notes: [#(id, project(note)), ..acc.notes])
+          Error(errors) ->
+            NoteListing(..acc, decode_errors: [errors, ..acc.decode_errors])
+        }
+      })
     }),
   )
   Ok(
