@@ -506,18 +506,16 @@ fn list_projected_notes(
   store: Store,
   project: fn(Note) -> note,
 ) -> Result(Listing(note), Error) {
-  use listing <- result.try(
-    call(store, fn(tables) {
-      set.fold_results(tables.notes, NoteListing([], []), fn(acc, entry) {
-        case entry {
-          Ok(#(id, note)) ->
-            NoteListing(..acc, notes: [#(id, project(note)), ..acc.notes])
-          Error(errors) ->
-            NoteListing(..acc, decode_errors: [errors, ..acc.decode_errors])
-        }
-      })
-    }),
-  )
+  use listing <- result.try(call(store, fn(tables) {
+    set.fold_results(tables.notes, NoteListing([], []), fn(acc, entry) {
+      case entry {
+        Ok(#(id, note)) ->
+          NoteListing(..acc, notes: [#(id, project(note)), ..acc.notes])
+        Error(errors) ->
+          NoteListing(..acc, decode_errors: [errors, ..acc.decode_errors])
+      }
+    })
+  }))
   Ok(
     NoteListing(
       ..listing,
