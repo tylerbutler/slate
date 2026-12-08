@@ -1,6 +1,10 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Folds release table fixation after an abort.
+body = '''
+#### Interrupted folds release their DETS fixation.
 
-Decode errors in `fold` and callback exceptions in `fold` or `fold_results` no longer leave the table fixed or add a persistent link to its process. Cleanup preserves caller-owned fixation, nested folds, and the original callback exception."""
+A decode error in `fold` or a callback exception in `fold` or
+`fold_results` no longer leaves the fold's fixation or process link in
+place. DETS can reclaim space once any remaining fixations end. Slate
+preserves caller-owned fixations and re-raises callback exceptions unchanged.
+'''

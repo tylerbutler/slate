@@ -1,6 +1,9 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Invalid opens and unexpected errors keep their classifications and details.
+body = '''
+#### Invalid open arguments return `UnexpectedError`.
 
-Invalid open arguments now return UnexpectedError instead of TableDoesNotExist. Unrecognized error tuples retain their full context, and filename queries use the same return checks for standard and exclusive table handles."""
+Slate used to report invalid open arguments as `TableDoesNotExist`.
+Unrecognized error tuples keep their diagnostic details, and filename
+queries apply the same checks to ordinary and exclusive handles.
+'''

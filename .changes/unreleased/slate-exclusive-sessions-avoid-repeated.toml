@@ -1,6 +1,9 @@
 package = "slate"
 kind = "Performance"
-body = """
-#### Exclusive sessions avoid repeated native loading and unrelated release waits.
+body = '''
+#### Exclusive sessions do less work when acquiring and releasing locks.
 
-Once the native module is loaded, exclusive sessions use a direct readiness probe instead of repeating platform detection and library loading. Releasing a native lock no longer holds the shared registry mutex during OS unlock and file close. Failed unlocks retain registry ownership, and repeated releases still return an error."""
+After the native lock library loads, later sessions skip platform
+detection and library loading. While the operating system unlocks and
+closes a file, Slate can acquire or release locks on other files.
+'''

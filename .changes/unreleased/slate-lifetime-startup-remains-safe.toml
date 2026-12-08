@@ -1,6 +1,10 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Lifetime startup remains safe when its first caller dies.
+body = '''
+#### Slate preserves table ownership if the first opener exits during startup.
 
-Slate records lifetime-service startup before acknowledging it. If the first caller dies or the service later fails, new opens cannot restart with empty reservation state. Supervisor startup failures now use the lifetime-unavailable error path, so table cleanup can still run. Concurrent startup no longer waits on the global startup lock."""
+Slate no longer loses track of service startup if the first caller
+exits. If the service stops after startup, restart the VM before opening
+more tables. If its supervisor fails to start, `close` still attempts
+DETS cleanup.
+'''

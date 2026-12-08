@@ -1,6 +1,10 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Exclusive sessions reject incompatible Unix filename modes.
+body = '''
+#### Exclusive sessions require UTF-8 filename mode on Unix.
 
-Unix VMs using Latin-1 filename encoding now return AcquisitionFailed(UnsupportedPlatform) before taking a lock or opening DETS. Start the VM with +fnu to use exclusive sessions. This prevents a lock on one filename from protecting a different DETS file; ordinary opens are unchanged."""
+With Latin-1 filename mode, exclusive sessions return
+`AcquisitionFailed(UnsupportedPlatform(_))` before locking or opening
+the table. Start the VM with `+fnu` so Slate and DETS use the same
+filename encoding. Ordinary opens are unchanged.
+'''

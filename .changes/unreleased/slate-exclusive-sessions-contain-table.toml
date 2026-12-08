@@ -1,6 +1,10 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Exclusive sessions contain table inspection failures.
+body = '''
+#### Exclusive sessions report table inspection errors instead of crashing.
 
-Unrelated DETS filenames no longer crash exclusive acquisition or leak its native file lock. Table inspection and startup cleanup report errors without releasing ownership before table closure is confirmed."""
+An invalid or unavailable filename from another open DETS table can
+prevent a session from starting. Slate reports the error and attempts to
+release the lock. If Slate has already opened the requested table, it
+keeps the lock when it cannot confirm that the table closed.
+'''
