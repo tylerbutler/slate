@@ -10,6 +10,17 @@ main() ->
 
 loop(Owner) ->
     case command() of
+        filename_mode ->
+            emit({filename_mode, file:native_name_encoding()}),
+            loop(Owner);
+        {list_dir_bytes, Directory} ->
+            %% OTP returns lists even for binary directory arguments. In +fnl
+            %% these are raw byte lists, NOT Unicode character lists; never
+            %% UTF-8-encode them or the regression could hide a second filename.
+            latin1 = file:native_name_encoding(),
+            {ok, Names} = file:list_dir_all(Directory),
+            emit({directory_bytes, lists:sort([iolist_to_binary(Name) || Name <- Names])}),
+            loop(Owner);
         {session, Path, Type, Wait, Action} ->
             await_owner(Owner),
             Main = self(),

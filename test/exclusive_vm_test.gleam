@@ -114,6 +114,13 @@ pub fn exclusive_vm_unicode_paths_test() -> Nil {
   unicode_paths()
 }
 
+pub fn exclusive_vm_filename_modes_test() -> Nil {
+  filename_modes()
+}
+
+@external(erlang, "exclusive_vm_test_ffi", "filename_modes")
+fn filename_modes() -> Nil
+
 pub fn exclusive_vm_case_and_short_aliases_test() -> Nil {
   case_and_short_aliases()
 }

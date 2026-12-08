@@ -73,7 +73,8 @@ pub type LockError {
   TimedOut
   /// The acquisition wait was negative.
   InvalidWait(milliseconds: Int)
-  /// The OS, architecture, or C runtime is not supported.
+  /// The OS, architecture, C runtime, or VM filename encoding is not supported.
+  /// Unix exclusive sessions require UTF-8 filenames; use the VM flag `+fnu`.
   UnsupportedPlatform(detail: String)
   /// The file is not on a qualified local filesystem.
   UnsupportedFilesystem(context: FileErrorContext)

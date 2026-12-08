@@ -6,7 +6,7 @@
          waiting_owner_exit/0, tmpfs_contention/0, unicode_paths/0,
          case_and_short_aliases/0, repair_sidecar/0, release_failures/0,
          undelivered_cleanup/0, guardian_exit_primary/0, poisoned_path/0,
-         with_poisoned_path/1, erl_executable/0]).
+         with_poisoned_path/1, erl_executable/0, filename_modes/0]).
 
 poisoned_path() ->
     with_poisoned_path(fun() ->
@@ -344,6 +344,130 @@ unicode_paths() ->
         {ok, {<<"unicode">>, 42}} = run_session(B, Path, set, {lookup, <<"unicode">>})
     end).
 
+filename_modes() ->
+    case os:type() of
+        {win32, _} ->
+            %% Windows keeps its Unicode filename behavior; +fnl is Unix-only.
+            io:format("Skipping Unix latin1 filename-mode regression on Windows~n"),
+            nil;
+        {unix, _} -> unix_filename_modes()
+    end.
+
+unix_filename_modes() ->
+    Root = unicode:characters_to_binary(filename:absname(
+        "test_exclusive_vm_filename_modes_" ++ os:getpid() ++ "_" ++
+        integer_to_list(erlang:unique_integer([positive])))),
+    UnicodeName = <<"caf", 16#c3, 16#a9>>,
+    Directory = <<Root/binary, $/, UnicodeName/binary>>,
+    UnicodeFile = <<UnicodeName/binary, ".dets">>,
+    Paths = [<<Root/binary, $/, UnicodeFile/binary>>,
+             <<Directory/binary, "/table.dets">>,
+             <<Root/binary, "/ascii.dets">>],
+    with_filename_directory(Root, fun() ->
+        ok = file:make_dir(Directory),
+        %% Creation must happen in an independent Unicode VM, never in the
+        %% parent whose native filename mode may differ.
+        A = start_vm(["+fnu"]),
+        try
+            send(A, filename_mode), {filename_mode, utf8} = event(A),
+            lists:foreach(fun(Path) ->
+                {ok, nil} = run_session(A, Path, set, {insert, <<"kept">>, 42})
+            end, Paths)
+        after stop_vm(A) end,
+        %% Only remove these known test sidecars after successful sessions
+        %% AND complete creator VM exit. No native owner can remain now.
+        lists:foreach(fun(Path) ->
+            Sidecar = <<Path/binary, ".slate.lock">>,
+            {ok, #file_info{type = regular}} = file:read_link_info(Sidecar),
+            ok = file:delete(Sidecar)
+        end, Paths),
+        Before = [{Path, begin {ok, Bytes} = file:read_file(Path), Bytes end}
+                  || Path <- Paths],
+        B = start_vm(["+fnl"]),
+        try
+            send(B, filename_mode), {filename_mode, latin1} = event(B),
+            CheckDisk = fun() ->
+                assert_directory_bytes(B, Root,
+                    [UnicodeName, UnicodeFile, <<"ascii.dets">>]),
+                assert_directory_bytes(B, Directory, [<<"table.dets">>]),
+                lists:foreach(fun({Path, Bytes}) ->
+                    {ok, Bytes} = file:read_file(Path)
+                end, Before)
+            end,
+            CheckDisk(),
+            lists:foreach(fun(Path) ->
+                lists:foreach(fun(Access) ->
+                    send(B, {session_with, Path, set, no_repair, Access,
+                             immediate, {raise, error}}),
+                    %% No `opening` event: neither DETS open nor the callback
+                    %% may run. No sidecar: native acquisition must not run.
+                    {result, {error, {acquisition_failed,
+                                     {unsupported_platform, Detail}}}} = event(B),
+                    true = is_binary(Detail),
+                    true = binary:match(Detail, <<"filename">>) =/= nomatch,
+                    true = binary:match(Detail, <<"latin1">>) =/= nomatch,
+                    CheckDisk()
+                end, [read_only, read_write])
+            end, Paths)
+        after stop_vm(B) end
+    end),
+    nil.
+
+with_filename_directory(Root, Check) ->
+    ok = file:make_dir(Root),
+    Outcome = try {returned, Check()}
+              catch Class:Reason:Stack -> {raised, Class, Reason, Stack}
+              end,
+    %% Check's inner `after` clauses stop both child VMs before this runs.
+    %% The directory is private and newly created: remove partial creator output,
+    %% sidecars, and wrong-encoding variants, but never follow directory symlinks.
+    Failures = cleanup_filename_directory(Root),
+    case {Outcome, Failures} of
+        {{returned, Value}, []} -> Value;
+        {{returned, _}, [_ | _]} -> error({fixture_cleanup_failed, Failures});
+        {{raised, Class0, Reason0, Stack0}, _} ->
+            case Failures of
+                [] -> ok;
+                _ -> io:format("Filename fixture cleanup failures: ~p~n", [Failures])
+            end,
+            erlang:raise(Class0, Reason0, Stack0)
+    end.
+
+cleanup_filename_directory(Directory) ->
+    Failures = case file:list_dir_all(Directory) of
+        {ok, Names} ->
+            lists:flatmap(fun(Name) ->
+                %% list_dir_all preserves undecodable Unix names as binaries.
+                %% Re-encode decoded lists in the parent's native mode, not
+                %% unconditionally as UTF-8. All filesystem calls use binaries.
+                Bytes = case Name of
+                    Binary when is_binary(Binary) -> Binary;
+                    _ -> unicode:characters_to_binary(
+                        Name, unicode, file:native_name_encoding())
+                end,
+                Path = <<Directory/binary, $/, Bytes/binary>>,
+                case file:read_link_info(Path) of
+                    {ok, #file_info{type = directory}} ->
+                        cleanup_filename_directory(Path);
+                    {ok, _} -> cleanup_filename_result(Path, file:delete(Path));
+                    {error, Reason} -> cleanup_filename_result(Path, {error, Reason})
+                end
+            end, Names);
+        {error, Reason} -> cleanup_filename_result(Directory, {error, Reason})
+    end,
+    Failures ++ cleanup_filename_result(Directory, file:del_dir(Directory)).
+
+cleanup_filename_result(_Path, ok) -> [];
+cleanup_filename_result(_Path, {error, enoent}) -> [];
+cleanup_filename_result(Path, {error, Reason}) -> [{Path, Reason}].
+
+assert_directory_bytes(Port, Directory, Expected) ->
+    send(Port, {list_dir_bytes, Directory}),
+    {directory_bytes, Actual} = event(Port),
+    Sorted = lists:sort(Expected),
+    Sorted = Actual,
+    ok.
+
 case_and_short_aliases() ->
     Path = path("MixedCaseLongFilename", set),
     with_vms(Path, fun(A, B, _) ->
@@ -464,12 +588,14 @@ erl_executable() ->
     %% Windows erl prepends erts/bin to PATH, whose erl.ini may be stale.
     os:find_executable("erl", filename:join(code:root_dir(), "bin")).
 
-start_vm() ->
+start_vm() -> start_vm([]).
+
+start_vm(Args) ->
     Erl = erl_executable(),
     Ebin = filename:dirname(code:which(slate_exclusive_vm_fixture)),
     Port = open_port({spawn_executable, Erl},
         [binary, exit_status, use_stdio, stderr_to_stdout, {line, 65536},
-         {args, ["+S", "2:2", "+A", "1", "-noshell", "-pa", Ebin,
+         {args, Args ++ ["+S", "2:2", "+A", "1", "-noshell", "-pa", Ebin,
                  filename:dirname(code:which('gleam@erlang@process')),
                  filename:dirname(code:which('gleam@result')),
                  "-eval", "slate_exclusive_vm_fixture:main()."]}]),
