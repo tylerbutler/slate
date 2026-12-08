@@ -541,6 +541,10 @@ mod tests {
 
     static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
+    // A subprocess can retain inherited lock descriptors until exec closes them.
+    #[cfg(unix)]
+    static SUBPROCESS_CLOSE_GATE: Mutex<()> = Mutex::new(());
+
     struct Directory(PathBuf);
 
     impl Directory {
@@ -567,6 +571,8 @@ mod tests {
 
     #[test]
     fn immediate_contention_and_close_release() {
+        #[cfg(unix)]
+        let _gate = SUBPROCESS_CLOSE_GATE.lock().unwrap();
         let directory = Directory::new();
         let path = directory.0.join("data.slate.lock");
         let first = open_sidecar(&path).unwrap();
@@ -689,11 +695,14 @@ mod tests {
     fn reject_fifo_data_without_waiting_for_a_writer() {
         let directory = Directory::new();
         let path = directory.0.join("data");
-        assert!(std::process::Command::new("mkfifo")
-            .arg(&path)
-            .status()
-            .unwrap()
-            .success());
+        {
+            let _gate = SUBPROCESS_CLOSE_GATE.lock().unwrap();
+            assert!(std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success());
+        }
         assert!(matches!(
             validate_data(&path),
             Err(LockError::UnsafeAlias(_, reason)) if reason == "data_is_not_regular"
