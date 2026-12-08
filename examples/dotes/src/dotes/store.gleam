@@ -496,7 +496,9 @@ pub fn list_notes(store: Store) -> Result(NoteListing, Error) {
 /// List summaries sorted by ID, with each malformed record's decode errors.
 /// Project during the owner's fold, then sort in the calling process.
 /// A malformed body still makes the record unreadable, as in `list_notes`.
-pub fn list_note_summaries(store: Store) -> Result(Listing(NoteSummary), Error) {
+pub fn list_note_summaries(
+  store: Store,
+) -> Result(Listing(NoteSummary), Error) {
   list_projected_notes(store, fn(note) {
     NoteSummary(title: note.title, created_at: note.created_at)
   })
