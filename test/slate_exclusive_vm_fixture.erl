@@ -34,6 +34,15 @@ loop(Owner) ->
             ok = exclusive_fault_ffi:inject(Mode),
             emit(fault_injected),
             loop(Owner);
+        {inspection_fixture, Path, Mode} ->
+            Cleanup = exclusive_inspection_test_ffi:prepare(Path, Mode),
+            put(inspection_cleanup, Cleanup),
+            emit(inspection_ready),
+            loop(Owner);
+        stop_inspection ->
+            (erase(inspection_cleanup))(),
+            emit(inspection_stopped),
+            loop(Owner);
         await_delivery ->
             receive {delivery_paused, Owner} -> emit(delivery_paused)
             after 5000 -> error(delivery_not_paused) end,
@@ -103,7 +112,16 @@ spawn_session(Main, Path, Type, Repair, Access, Wait, Action) ->
                             receive continue_open -> ok end;
                         _ -> ok
                     end,
-                    apply(slate_dets_ffi, open_function(Type), [Canonical, Repair, Access])
+                    case Action of
+                        disappearing_open ->
+                            exclusive_inspection_test_ffi:disappearing_open(Canonical);
+                        raised_open ->
+                            {ok, _} = apply(slate_dets_ffi, open_function(Type),
+                                            [Canonical, Repair, Access]),
+                            error(exclusive_open_after_acquisition);
+                        _ ->
+                            apply(slate_dets_ffi, open_function(Type), [Canonical, Repair, Access])
+                    end
                 end,
                 fun(Table) ->
                     Owner = self(),

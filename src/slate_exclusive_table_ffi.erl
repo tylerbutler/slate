@@ -2,7 +2,7 @@
 -export([table_filename/1, table_pid/1, still_open/2, lock_error_detail/1,
          exit_detail/1, log_guardian_stopped/2, log_owner_cleanup/3,
          log_undelivered/3, log_exception_cleanup/3, capture_path/1,
-         capture_volume_path/2, validate_filename/1]).
+         capture_volume_path/2, exception_error/1, validate_filename/1]).
 
 %% Call after cwd capture, before spawning the guardian or loading native code.
 %% Native locking uses UTF-8 bytes, but DETS receives Unicode character lists.
@@ -117,21 +117,45 @@ cwd_error(Path, Reason) ->
 %% DETS has no typed Gleam inspection API. Keep filename encoding and tagged
 %% handle inspection at this boundary; ownership and ordering live in Gleam.
 table_filename(Table) ->
-    case dets:info(Table, filename) of
-        undefined -> {error, nil};
-        Filename ->
-            case unicode:characters_to_binary(Filename) of
-                Binary when is_binary(Binary) -> {ok, Binary};
-                Other -> error({exclusive_table_filename_invalid, Other})
-            end
+    try dets:info(Table, filename) of
+        undefined -> inspection_error({exclusive_table_filename_unavailable, Table});
+        Filename -> filename_text(Filename)
+    catch
+        error:badarg -> inspection_error({exclusive_table_filename_unavailable, Table})
+    end.
+
+filename_text(Filename) ->
+    %% A charlist follows the VM's filename encoding, not necessarily UTF-8.
+    %% Under +fnl, interpreting byte 255 as Unicode U+00FF changes identity.
+    try native_filename(Filename) of
+        Binary when is_binary(Binary) -> validate_filename_text(Binary);
+        Other -> inspection_error({exclusive_table_filename_invalid, Other})
+    catch
+        error:badarg -> inspection_error({exclusive_table_filename_invalid, Filename})
+    end.
+
+native_filename(Filename) when is_binary(Filename) -> Filename;
+native_filename(Filename) ->
+    unicode:characters_to_binary(Filename, unicode, file:native_name_encoding()).
+
+validate_filename_text(Binary) ->
+    case unicode:characters_to_binary(Binary) of
+        Text when is_binary(Text) -> {ok, Text};
+        Other -> inspection_error({exclusive_table_filename_invalid, Other})
     end.
 
 table_pid(Table) ->
-    %% Missing/crashed DETS is a process failure, not a forged Pid.
-    case dets:info(slate_dets_ffi:table_name(Table), pid) of
-        Pid when is_pid(Pid) -> Pid;
-        Other -> error({exclusive_table_pid_unavailable, Other})
+    try dets:info(slate_dets_ffi:table_name(Table), pid) of
+        Pid when is_pid(Pid) -> {ok, Pid};
+        Other -> inspection_error({exclusive_table_pid_unavailable, Other})
+    catch
+        error:badarg -> inspection_error({exclusive_table_pid_unavailable, Table})
     end.
+
+exception_error({Class, Reason}) ->
+    {unexpected_error, detail({exclusive_session_exception, Class, Reason})}.
+
+inspection_error(Reason) -> {error, {unexpected_error, detail(Reason)}}.
 
 still_open(Table, Pid) ->
     dets:info(slate_dets_ffi:table_name(Table), pid) =:= Pid.

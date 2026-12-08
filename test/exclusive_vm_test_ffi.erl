@@ -6,7 +6,74 @@
          waiting_owner_exit/0, tmpfs_contention/0, unicode_paths/0,
          case_and_short_aliases/0, repair_sidecar/0, release_failures/0,
          undelivered_cleanup/0, guardian_exit_primary/0, poisoned_path/0,
-         with_poisoned_path/1, erl_executable/0, filename_modes/0]).
+         with_poisoned_path/1, erl_executable/0, inspection_failures/0,
+         inspection_postopen_failures/0, filename_modes/0]).
+
+inspection_failures() ->
+    Modes = case os:type() of
+        {unix, linux} -> [raw, raw_alias, raw_deleted, raw_moved,
+                         raw_moved_recreated, deleted_parent];
+        _ ->
+            case exclusive_inspection_test_ffi:deleted_parent_supported() of
+                true -> [deleted_parent];
+                false -> []
+            end
+    end,
+    lists:foreach(fun(Mode) ->
+        FilePath = path("inspection_" ++ atom_to_list(Mode), set),
+        cleanup(FilePath),
+        Flags = case Mode of deleted_parent -> []; _ -> ["+fnl"] end,
+        with_vms_existing(FilePath, Flags, fun(A, B, Path) ->
+            send(A, {inspection_fixture, Path, Mode}),
+            inspection_ready = event(A),
+            %% The opener emits 'opening' before touching DETS. Requiring this
+            %% failure as the FIRST event proves neither opener nor callback
+            %% ran, including when the moved writer's raw name was recreated.
+            send_session(A, Path, set, immediate, return_ok),
+            case Mode of
+                deleted_parent ->
+                    {result, {error, {session_failed,
+                                     {open_failure, {unexpected_error, _}}}}} = event(A);
+                _ ->
+                    %% The pre-acquisition encoding guard rejects every Unix
+                    %% +fnl session, including these genuine raw-byte writers.
+                    {result, {error, {acquisition_failed,
+                                     {unsupported_platform, _}}}} = event(A)
+            end,
+            %% Stop legacy writers before B touches their data (raw_moved and
+            %% raw_alias intentionally name the target). A stays alive: B's
+            %% success proves no native token leaked in the failure phase.
+            send(A, stop_inspection),
+            inspection_stopped = event(A),
+            {ok, nil} = run_session(B, Path, set, return_ok),
+            case Mode of
+                deleted_parent -> {ok, nil} = run_session(A, Path, set, return_ok);
+                _ ->
+                    send_session(A, Path, set, immediate, return_ok),
+                    {result, {error, {acquisition_failed,
+                                     {unsupported_platform, _}}}} = event(A)
+            end
+        end)
+    end, Modes),
+    nil.
+
+inspection_postopen_failures() ->
+    lists:foreach(fun(Action) ->
+        with_vms(path("inspection_" ++ atom_to_list(Action), set), fun(A, B, Path) ->
+            send_session(A, Path, set, immediate, Action),
+            opening = event(A),
+            {result, {error, {cleanup_failed,
+                             {some, {open_failure, {unexpected_error, _}}},
+                             [{close_failure, _}]}}} = event(A),
+            %% Neither an unobserved PID nor a raised opener proves rollback.
+            send_session(B, Path, set, immediate, return_ok),
+            {result, {error, {acquisition_failed, busy}}} = event(B),
+            send(A, halt_vm),
+            wait_exit(A, 70),
+            {ok, nil} = run_session(B, Path, set, return_ok)
+        end)
+    end, [disappearing_open, raised_open]),
+    nil.
 
 poisoned_path() ->
     with_poisoned_path(fun() ->
@@ -577,7 +644,10 @@ with_vms(Path, Check) ->
     with_vms_existing(Path, Check).
 
 with_vms_existing(Path, Check) ->
-    A = start_vm(),
+    with_vms_existing(Path, [], Check).
+
+with_vms_existing(Path, Flags, Check) ->
+    A = start_vm(Flags),
     try
         B = start_vm(),
         try Check(A, B, Path), nil
@@ -588,14 +658,21 @@ erl_executable() ->
     %% Windows erl prepends erts/bin to PATH, whose erl.ini may be stale.
     os:find_executable("erl", filename:join(code:root_dir(), "bin")).
 
-start_vm() -> start_vm([]).
+start_vm() ->
+    start_vm([]).
 
-start_vm(Args) ->
+start_vm(Flags) ->
     Erl = erl_executable(),
     Ebin = filename:dirname(code:which(slate_exclusive_vm_fixture)),
+    %% Windows stdin can occupy a dirty-I/O scheduler while stdout must progress.
+    DirtyIo = case os:type() of
+        {win32, _} -> "2";
+        _ -> "1"
+    end,
     Port = open_port({spawn_executable, Erl},
         [binary, exit_status, use_stdio, stderr_to_stdout, {line, 65536},
-         {args, Args ++ ["+S", "2:2", "+A", "1", "-noshell", "-pa", Ebin,
+         {args, Flags ++ ["+S", "2:2", "+SDcpu", "1", "+SDio", DirtyIo,
+                 "+A", "1", "-noshell", "-pa", Ebin,
                  filename:dirname(code:which('gleam@erlang@process')),
                  filename:dirname(code:which('gleam@result')),
                  "-eval", "slate_exclusive_vm_fixture:main()."]}]),

@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Fixed"
+body = """
+#### Exclusive sessions contain table inspection failures.
+
+Unrelated DETS filenames no longer crash exclusive acquisition or leak its native file lock. Table inspection and startup cleanup report errors without releasing ownership before table closure is confirmed."""

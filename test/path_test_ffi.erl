@@ -34,8 +34,9 @@ root_cases() ->
     end.
 
 same_table({Type, First, _, _}, {Type, Second, _, _}) ->
-    FirstPid = slate_exclusive_table_ffi:table_pid(First),
-    FirstPid =:= slate_exclusive_table_ffi:table_pid(Second).
+    {ok, FirstPid} = slate_exclusive_table_ffi:table_pid(First),
+    {ok, SecondPid} = slate_exclusive_table_ffi:table_pid(Second),
+    FirstPid =:= SecondPid.
 
 delete_file(Path) ->
     case file:delete(binary_to_list(Path)) of

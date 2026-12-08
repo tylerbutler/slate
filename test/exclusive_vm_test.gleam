@@ -193,3 +193,17 @@ fn hard_links() -> Nil
 
 @external(erlang, "exclusive_vm_test_ffi", "different_files")
 fn different_files() -> Nil
+
+pub fn exclusive_vm_inspection_failures_test() -> Nil {
+  inspection_failures()
+}
+
+pub fn exclusive_vm_inspection_postopen_failures_test() -> Nil {
+  inspection_postopen_failures()
+}
+
+@external(erlang, "exclusive_vm_test_ffi", "inspection_failures")
+fn inspection_failures() -> Nil
+
+@external(erlang, "exclusive_vm_test_ffi", "inspection_postopen_failures")
+fn inspection_postopen_failures() -> Nil

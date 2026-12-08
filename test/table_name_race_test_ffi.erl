@@ -56,7 +56,8 @@ queued(Pid, #{resources := Resources, requests := Requests}) ->
     end, maps:values(Resources)).
 
 table_pid({_Type, Reference, _KeyDecoder, _ValueDecoder}) ->
-    slate_exclusive_table_ffi:table_pid(Reference).
+    {ok, Pid} = slate_exclusive_table_ffi:table_pid(Reference),
+    Pid.
 
 %% gleam_erlang supplies all worker/message/monitor operations, but no debugger
 %% API. Use a real OTP breakpoint, not sleeps or asynchronous trace/suspend,
