@@ -1,9 +1,0 @@
-package = "slate"
-kind = "Fixed"
-body = '''
-#### Invalid open arguments return `UnexpectedError`.
-
-Slate used to report invalid open arguments as `TableDoesNotExist`.
-Unrecognized error tuples keep their diagnostic details, and filename
-queries apply the same checks to ordinary and exclusive handles.
-'''
