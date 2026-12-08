@@ -1,6 +1,8 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Read-only tables remain usable after rejected bulk deletion.
+body = '''
+#### A rejected `delete_all` leaves the read-only handle usable.
 
-After `delete_all` returns `AccessDenied`, you can read the original data and close the same handle for set, bag, and duplicate bag tables."""
+After `delete_all` returns `AccessDenied`, you can read the original data
+and close the same set, bag, or duplicate bag handle.
+'''

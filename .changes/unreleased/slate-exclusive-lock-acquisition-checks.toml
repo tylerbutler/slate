@@ -1,6 +1,10 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Exclusive lock acquisition checks sidecar ownership and identity.
+body = '''
+#### Unix exclusive sessions reject lock files owned by another user.
 
-Unix sessions reject sidecars owned by another user and validate data files through non-blocking, no-follow opens. Slate also rechecks the locked sidecar against its path after acquisition. These checks require a trusted directory and do not verify the descriptor that DETS opens."""
+Slate also checks that the lock path still points to the file it locked.
+It checks the data file without waiting on a special file or following a
+final symlink. Keep table and lock files in a trusted directory: Slate
+cannot verify that DETS opened the same data file it checked.
+'''

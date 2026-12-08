@@ -1,6 +1,10 @@
 package = "slate"
 kind = "Fixed"
-body = """
-#### Native locks validate opened files and preserve missing paths.
+body = '''
+#### Exclusive locks check the filesystem of the opened file.
 
-Pathless native lock errors now use `None` in `FileErrorContext`. macOS validates the filesystem of the opened file, and Windows checks the opened filesystem and sidecar volume and file identity. Unsupported filesystems still fail closed."""
+On macOS and Windows, Slate checks filesystem support on the opened file
+instead of looking up its path again. On Windows, Slate also verifies the
+lock file's volume and file identity. For native lock errors without a path,
+`FileErrorContext.path` is `None`.
+'''
