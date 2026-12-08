@@ -508,7 +508,7 @@ fn list_projected_notes(
   store: Store,
   project: fn(Note) -> note,
 ) -> Result(Listing(note), Error) {
-  let read_listing = fn(tables) {
+  let read_listing = fn(tables: Tables) {
     set.fold_results(tables.notes, NoteListing([], []), fn(acc, entry) {
       case entry {
         Ok(#(id, note)) ->
