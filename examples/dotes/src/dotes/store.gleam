@@ -506,7 +506,7 @@ fn list_projected_notes(
   store: Store,
   project: fn(Note) -> note,
 ) -> Result(Listing(note), Error) {
-  use listing <- result.try(call(store, fn(tables) {
+  let read_listing = fn(tables) {
     set.fold_results(tables.notes, NoteListing([], []), fn(acc, entry) {
       case entry {
         Ok(#(id, note)) ->
@@ -515,7 +515,8 @@ fn list_projected_notes(
           NoteListing(..acc, decode_errors: [errors, ..acc.decode_errors])
       }
     })
-  }))
+  }
+  use listing <- result.try(call(store, read_listing))
   Ok(
     NoteListing(
       ..listing,
