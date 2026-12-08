@@ -4,6 +4,7 @@ import dotes/terminal_text
 import gleam/int
 import gleam/io
 import gleam/list
+import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
 
@@ -97,15 +98,16 @@ fn command_save(first: String, second: String) -> Result(Nil, List(String)) {
 fn command_list() -> Result(Nil, List(String)) {
   with_store(fn(store) {
     case store.list_notes(store) {
-      Ok([]) -> {
-        io.println(
-          "No notes yet. Create one with: dotes create \"Title\" \"Body\"",
-        )
-        Ok(Nil)
-      }
-      Ok(notes) -> {
-        io.println("Notes:")
-        list.each(notes, fn(pair) {
+      Ok(listing) -> {
+        case listing.notes, listing.decode_errors {
+          [], [] ->
+            io.println(
+              "No notes yet. Create one with: dotes create \"Title\" \"Body\"",
+            )
+          [], [_, ..] -> io.println("No readable notes.")
+          [_, ..], _ -> io.println("Notes:")
+        }
+        list.each(listing.notes, fn(pair) {
           let #(id, note) = pair
           io.println(
             "  #"
@@ -117,7 +119,10 @@ fn command_list() -> Result(Nil, List(String)) {
             <> ")",
           )
         })
-        Ok(Nil)
+        case store.listing_warning(listing) {
+          None -> Ok(Nil)
+          Some(warning) -> Error([warning])
+        }
       }
       Error(error) -> Error(command_error(error))
     }

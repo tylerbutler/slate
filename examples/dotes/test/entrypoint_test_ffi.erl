@@ -116,6 +116,9 @@ cli_main(Case, Directory) ->
                     Output =:= output_tag_added; Output =:= output_tag_removed;
                     Output =:= output_invalid_id ->
             seed_cli_output(Output);
+        Malformed when Malformed =:= mixed_list; Malformed =:= malformed_list;
+                       Malformed =:= delete_malformed ->
+            seed_cli_malformed(Malformed, Directory);
         _ -> ok
     end,
     patch(dotes),
@@ -132,6 +135,10 @@ cli_arguments(numeric_create) -> [<<"create">>, <<"1">>, <<"numeric body">>];
 cli_arguments(legacy_create) -> [<<"save">>, <<"legacy title">>, <<"legacy body">>];
 cli_arguments(legacy_edit) -> [<<"save">>, <<"1">>, <<"after">>];
 cli_arguments(help) -> [];
+cli_arguments(mixed_list) -> [<<"show">>];
+cli_arguments(malformed_list) -> [<<"show">>];
+cli_arguments(delete_malformed) -> [<<"delete">>, <<"19">>];
+cli_arguments(delete_absent) -> [<<"delete">>, <<"19">>];
 cli_arguments(output_list) -> [<<"show">>];
 cli_arguments(output_detail) -> [<<"show">>, <<"1">>];
 cli_arguments(output_tag_added) -> [<<"tag">>, <<"1">>, output_payload(<<"added">>)];
@@ -144,7 +151,8 @@ expected_status(Case) when Case =:= numeric_create; Case =:= legacy_create;
                            Case =:= legacy_edit; Case =:= help;
                            Case =:= empty_list; Case =:= output_list;
                            Case =:= output_detail; Case =:= output_tag_added;
-                           Case =:= output_tag_removed -> 0;
+                           Case =:= output_tag_removed;
+                           Case =:= delete_malformed -> 0;
 expected_status(_) -> 1.
 
 four_closes() ->
@@ -207,6 +215,28 @@ verify_cli_note(legacy_edit, Store) ->
     {ok, {note, <<"original">>, <<"after">>, _}} =
         'dotes@store':get_note(Store, 1),
     {ok, [{revision, <<"before">>, _}]} = 'dotes@store':get_history(Store, 1);
+verify_cli_note(Case, Store) when Case =:= mixed_list;
+                                Case =:= malformed_list;
+                                Case =:= delete_malformed;
+                                Case =:= delete_absent ->
+    case Case of
+        Valid when Valid =:= mixed_list; Valid =:= delete_malformed ->
+            {ok, {note, <<"readable title">>, <<"readable body">>, _}} =
+                'dotes@store':get_note(Store, 1),
+            {ok, [<<"kept">>]} = 'dotes@store':get_tags(Store, 1),
+            {ok, [{revision, <<"before">>, _}]} =
+                'dotes@store':get_history(Store, 1);
+        _ -> ok
+    end,
+    case Case of
+        Deleted when Deleted =:= delete_malformed; Deleted =:= delete_absent ->
+            {error, {storage, not_found}} = 'dotes@store':get_note(Store, 19),
+            {ok, []} = 'dotes@store':get_tags(Store, 19),
+            {ok, []} = 'dotes@store':get_history(Store, 19);
+        _ ->
+            {error, {storage, {decode_errors, [_ | _]}}} =
+                'dotes@store':get_note(Store, 19)
+    end;
 verify_cli_note(Case, Store) when Case =:= output_list; Case =:= output_detail;
                                 Case =:= output_tag_added;
                                 Case =:= output_tag_removed;
@@ -327,10 +357,50 @@ assert_actual_cli_output(Case, Stdout, Stderr) ->
 assert_output_contains(Output, Expected) ->
     true = binary:match(Output, Expected) =/= nomatch.
 
+%% #198: valid data goes through the real store. Only malformed fixtures use
+%% native DETS, after explicit session cleanup, never forged opaque handles.
+seed_cli_malformed(Case, Directory) ->
+    {ok, Store} = open(),
+    case Case of
+        malformed_list -> ok;
+        _ ->
+            {ok, 1} = 'dotes@store':create_note(
+                Store, <<"readable title">>, <<"before">>),
+            {ok, nil} = 'dotes@store':update_note(Store, 1, <<"readable body">>),
+            {ok, true} = 'dotes@store':toggle_tag(Store, 1, <<"kept">>)
+    end,
+    {ok, nil} = 'dotes@store':close(Store),
+    SeedCloses = four_closes(),
+    SeedCloses = store_test_ffi:close_attempts(),
+    with_cli_fixture(Directory, "notes.dets", set, fun(Table) ->
+        ok = dets:insert(Table, {19, {other, <<"private-malformed-title">>,
+                                    <<"private-malformed-body">>, 1}})
+    end),
+    case Case of
+        delete_malformed ->
+            with_cli_fixture(Directory, "tags.dets", bag, fun(Table) ->
+                ok = dets:insert(Table, {19, {other, <<"private-malformed-tag">>}})
+            end),
+            with_cli_fixture(Directory, "history.dets", duplicate_bag, fun(Table) ->
+                ok = dets:insert(
+                    Table, {19, {other, <<"private-malformed-history">>, 1}})
+            end);
+        _ -> ok
+    end.
+
+with_cli_fixture(Directory, File, Type, Run) ->
+    Path = unicode:characters_to_list(filename:join(Directory, File)),
+    {ok, Table} = dets:open_file(dotes_cli_malformed_fixture,
+        [{file, Path}, {type, Type}, {keypos, 1}, {repair, false}]),
+    try Run(Table)
+    after ok = dets:close(Table)
+    end.
+
 cli_outcomes(Directory) ->
     Cases = [invalid_id, open_failure, command_failure, close_failure,
              command_and_close_failure, real_close_failure, numeric_create,
-             legacy_edit, legacy_create, help, empty_list],
+             legacy_edit, legacy_create, help, empty_list, mixed_list,
+             malformed_list, delete_malformed, delete_absent],
     lists:foreach(fun(Case) ->
         Path = filename:absname(filename:join(Directory, atom_to_list(Case))),
         cli_vm(Case, Path, fun(Stdout, Stderr) ->
@@ -359,6 +429,26 @@ assert_cli_output(Case, Stdout, Stderr) ->
             <<>> = Stdout,
             true = binary:match(Stderr, <<"Error opening store:">>) =/= nomatch;
         command_failure -> <<>> = Stdout, Missing = Stderr;
+        delete_absent -> <<>> = Stdout, Missing = Stderr;
+        delete_malformed ->
+            <<>> = Stderr,
+            <<"✓ Deleted note #19\n"/utf8>> = Stdout;
+        Listing when Listing =:= mixed_list; Listing =:= malformed_list ->
+            case Listing of
+                mixed_list ->
+                    assert_output_contains(Stdout, <<"Notes:\n  #1  readable title  (">>),
+                    nomatch = binary:match(Stdout, <<"No readable notes.">>);
+                malformed_list ->
+                    <<"No readable notes.\n">> = Stdout
+            end,
+            nomatch = binary:match(Stdout, Empty),
+            nomatch = binary:match(Stdout, <<"#19">>),
+            nomatch = binary:match(Stdout, <<"Malformed note records:">>),
+            assert_output_contains(Stderr, <<"Malformed note records: 1.">>),
+            assert_output_contains(Stderr, <<"dotes delete <id>">>),
+            assert_output_contains(Stderr, <<"known ID">>),
+            nomatch = binary:match(Stdout, <<"private-malformed-">>),
+            nomatch = binary:match(Stderr, <<"private-malformed-">>);
         close_failure ->
             true = binary:match(Stdout, Empty) =/= nomatch,
             Close = Stderr;

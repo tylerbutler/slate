@@ -20,7 +20,6 @@
 ////
 
 import gleam/dynamic/decode.{type Decoder, type Dynamic}
-import gleam/list
 import gleam/result
 import slate.{type AccessMode, type DetsError, type RepairPolicy, AutoRepair}
 import slate/exclusive
@@ -31,7 +30,7 @@ import slate/internal/exclusive_session
 pub opaque type DuplicateBag(k, v) {
   DuplicateBag(
     reference: TableReference,
-    key_decoder: Decoder(k),
+    entry_decoder: Decoder(#(k, v)),
     value_decoder: Decoder(v),
   )
 }
@@ -92,7 +91,7 @@ pub fn open_with(
 ) -> Result(DuplicateBag(k, v), DetsError) {
   ffi_open_duplicate_bag(path, repair)
   |> result.map(fn(reference) {
-    DuplicateBag(reference:, key_decoder:, value_decoder:)
+    new_table(reference, key_decoder, value_decoder)
   })
 }
 
@@ -120,8 +119,20 @@ pub fn open_with_access(
 ) -> Result(DuplicateBag(k, v), DetsError) {
   ffi_open_duplicate_bag_with_access(path, repair, access)
   |> result.map(fn(reference) {
-    DuplicateBag(reference:, key_decoder:, value_decoder:)
+    new_table(reference, key_decoder, value_decoder)
   })
+}
+
+fn new_table(
+  reference: TableReference,
+  key_decoder: Decoder(k),
+  value_decoder: Decoder(v),
+) -> DuplicateBag(k, v) {
+  DuplicateBag(
+    reference:,
+    entry_decoder: internal.tuple_decoder(key_decoder, value_decoder),
+    value_decoder: internal.value_decoder(key_decoder, value_decoder),
+  )
 }
 
 /// Release this opener's reference to the table.
@@ -236,9 +247,7 @@ pub fn with_exclusive_table(
     path,
     wait,
     fn(path) { ffi_open_exclusive(path, repair, access) },
-    fn(reference) {
-      callback(DuplicateBag(reference:, key_decoder:, value_decoder:))
-    },
+    fn(reference) { callback(new_table(reference, key_decoder, value_decoder)) },
   )
 }
 
@@ -255,9 +264,7 @@ pub fn lookup(
   key key: k,
 ) -> Result(List(v), DetsError) {
   case ffi_lookup_all(table.reference, key) {
-    Ok(entries) ->
-      internal.decode_entries(entries, table.key_decoder, table.value_decoder)
-      |> result.map(fn(pairs) { list.map(pairs, fn(pair) { pair.1 }) })
+    Ok(entries) -> internal.decode_entries(entries, table.value_decoder)
     Error(error) -> Error(error)
   }
 }
@@ -279,8 +286,7 @@ pub fn to_list(
   from table: DuplicateBag(k, v),
 ) -> Result(List(#(k, v)), DetsError) {
   case ffi_to_list(table.reference) {
-    Ok(entries) ->
-      internal.decode_entries(entries, table.key_decoder, table.value_decoder)
+    Ok(entries) -> internal.decode_entries(entries, table.entry_decoder)
     Error(error) -> Error(error)
   }
 }
@@ -295,8 +301,7 @@ pub fn fold(
   from initial: acc,
   with callback: fn(acc, k, v) -> acc,
 ) -> Result(acc, DetsError) {
-  let entry_decoder =
-    internal.tuple_decoder(table.key_decoder, table.value_decoder)
+  let entry_decoder = table.entry_decoder
   let wrapper = fn(entry: Dynamic, accumulator_result: Result(acc, DetsError)) {
     case accumulator_result {
       Error(error) -> Error(error)
@@ -350,8 +355,7 @@ pub fn fold_results(
   from initial: acc,
   with callback: fn(acc, Result(#(k, v), List(decode.DecodeError))) -> acc,
 ) -> Result(acc, DetsError) {
-  let entry_decoder =
-    internal.tuple_decoder(table.key_decoder, table.value_decoder)
+  let entry_decoder = table.entry_decoder
   // The outer Result belongs to traversal, never to the user's accumulator.
   let wrapper = fn(entry: Dynamic, accumulator: Result(acc, DetsError)) {
     result.map(accumulator, fn(value) {
@@ -438,10 +442,7 @@ pub fn delete_all(from table: DuplicateBag(k, v)) -> Result(Nil, DetsError) {
 ///
 /// Returns `Error(TableDoesNotExist)` if the table is no longer open.
 pub fn info(table: DuplicateBag(k, v)) -> Result(slate.TableInfo, DetsError) {
-  use file_size <- result.try(ffi_info_file_size(table.reference))
-  use object_count <- result.try(ffi_info_size(table.reference))
-  use file_path <- result.try(ffi_info_path(table.reference))
-  Ok(slate.TableInfo(file_size:, object_count:, file_path:))
+  ffi_info(table.reference)
 }
 
 // ── FFI bindings ────────────────────────────────────────────────────────
@@ -506,11 +507,8 @@ fn ffi_fold(
 @external(erlang, "slate_dets_ffi", "info_size")
 fn ffi_info_size(reference: TableReference) -> Result(Int, DetsError)
 
-@external(erlang, "slate_dets_ffi", "info_file_size")
-fn ffi_info_file_size(reference: TableReference) -> Result(Int, DetsError)
-
-@external(erlang, "slate_dets_ffi", "info_path")
-fn ffi_info_path(reference: TableReference) -> Result(String, DetsError)
+@external(erlang, "slate_dets_ffi", "info")
+fn ffi_info(reference: TableReference) -> Result(slate.TableInfo, DetsError)
 
 @external(erlang, "slate_dets_ffi", "delete_key")
 fn ffi_delete_key(reference: TableReference, key: k) -> Result(Nil, DetsError)

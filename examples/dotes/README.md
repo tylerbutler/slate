@@ -138,10 +138,10 @@ Each command uses only the functions that its step needs:
 |---------|-------------------|
 | `create` (or legacy `save` with a non-integer title) | `set.insert_new`, `set.update_counter` |
 | `save` (edit) | `set.lookup`, `set.insert`, `duplicate_bag.insert` |
-| `show` (list) | `set.fold` |
+| `show` (list) | `set.fold_results` |
 | `show` (one) | `set.lookup`, `bag.lookup`, `duplicate_bag.lookup` |
 | `tag` | `set.lookup`, `bag.lookup`, `bag.insert`, `bag.delete_object` |
-| `delete` | `set.lookup`, `set.delete_key`, `bag.delete_key`, `duplicate_bag.delete_key` |
+| `delete` | `set.member`, `set.delete_key`, `bag.delete_key`, `duplicate_bag.delete_key` |
 
 Data is stored in a `.dotes/` directory in the current working directory.
 
@@ -171,6 +171,13 @@ termination can still leave files needing repair.
 
 If tags or history cannot load, the interfaces keep readable note content and
 successful sections visible and show an error for each failed section.
+
+If a note record cannot be decoded, the interfaces list the readable notes
+and report how many records could not be read. CLI `show` writes that warning
+to standard error and exits with status 1. An unreadable record is not an empty
+store. If you know its ID, close the TUI or web app and run `dotes delete <id>`.
+Deletion checks key membership without decoding the note, tags, or history.
+Malformed records remain on disk until you delete them.
 
 ## Tests
 
