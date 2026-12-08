@@ -1,6 +1,6 @@
 import dotes/lifecycle
 import dotes/request
-import dotes/store.{type Note, type Revision, type Store}
+import dotes/store.{type Note, type NoteSummary, type Revision, type Store}
 import dotes/terminal_text
 import gleam/erlang/process
 import gleam/int
@@ -39,7 +39,7 @@ pub type Model {
     request: request.Id,
     pending_action: Option(Message),
     screen: Screen,
-    notes: List(#(Int, Note)),
+    notes: List(#(Int, NoteSummary)),
     listing_warning: Option(String),
     selected_index: Int,
     detail_note: Result(Note, Nil),
@@ -56,7 +56,7 @@ pub type Model {
 /// Input events and note-specific command results.
 pub type Message {
   // Async results
-  NotesLoaded(request.Id, Result(store.NoteListing, String))
+  NotesLoaded(request.Id, Result(store.Listing(NoteSummary), String))
   NoteDetailLoaded(request.Id, Int, Result(store.Detail, String))
   NoteCreated(request.Id, Result(Int, String))
   NoteUpdated(request.Id, Int, Result(Nil, String))
@@ -138,7 +138,7 @@ pub fn init(store: Store) -> #(Model, List(fn() -> Message)) {
 
 fn load_notes_command(store: Store, context: request.Id) -> fn() -> Message {
   fn() {
-    case store.list_notes(store) {
+    case store.list_note_summaries(store) {
       Ok(notes) -> NotesLoaded(context, Ok(notes))
       Error(error) -> NotesLoaded(context, Error(store.error_message(error)))
     }
@@ -558,7 +558,7 @@ fn update_current(
   }
 }
 
-fn clamp_index(index: Int, notes: List(#(Int, Note))) -> Int {
+fn clamp_index(index: Int, notes: List(#(Int, NoteSummary))) -> Int {
   let last_index = int.max(0, list.length(notes) - 1)
   int.clamp(index, 0, last_index)
 }

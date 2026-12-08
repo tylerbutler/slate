@@ -24,6 +24,45 @@ pub fn main() -> Nil {
   unitest.main()
 }
 
+pub fn tui_list_summaries_and_fresh_detail_test() -> Nil {
+  use client <- with_store
+  let assert Ok(original) = store.get_note(client, 1)
+  let assert #(initial, [load]) = tui.init(client)
+  let #(loaded, _) = tui.update(initial, load())
+  assert loaded.notes == [#(1, store.NoteSummary("one", original.created_at))]
+  assert loaded.detail_note == Error(Nil)
+  let output = terminal_render_test_helper.render(loaded)
+  assert string.contains(output, "one")
+  assert !string.contains(output, "original")
+  let assert Ok(Nil) = store.update_note(client, 1, "fresh full body\nline two")
+  let assert #(loading, [load_detail]) = tui.update(loaded, tui.GoToDetail(1))
+  let #(detail, _) = tui.update(loading, load_detail())
+  let assert Ok(note) = detail.detail_note
+  assert note.body == "fresh full body\nline two"
+  assert detail.notes == loaded.notes
+}
+
+pub fn web_list_summaries_and_fresh_detail_test() -> Nil {
+  use client <- with_store
+  let assert Ok(original) = store.get_note(client, 1)
+  let #(initial, load) = web.init(client)
+  let assert Ok(completion) = run_effect(load)
+  let #(loaded, _) = web.update(initial, completion)
+  assert loaded.notes == [#(1, store.NoteSummary("one", original.created_at))]
+  assert loaded.detail_note == Error(Nil)
+  let output = web.view(loaded) |> element.to_string
+  assert string.contains(output, "one")
+  assert !string.contains(output, "original")
+  let assert Ok(Nil) = store.update_note(client, 1, "fresh full body\nline two")
+  let #(loading, load_detail) = web.update(loaded, web.GoToDetail(1))
+  let assert Ok(completion) = run_effect(load_detail)
+  let #(detail, _) = web.update(loading, completion)
+  let assert Ok(note) = detail.detail_note
+  assert note.body == "fresh full body\nline two"
+  assert detail.notes == loaded.notes
+  assert string.contains(web.view(detail) |> element.to_string, note.body)
+}
+
 pub fn tui_partial_listing_and_malformed_delete_test() -> Nil {
   use client, _ <- store_test_helper.with_malformed_note
   let assert #(initial, [load]) = tui.init(client)

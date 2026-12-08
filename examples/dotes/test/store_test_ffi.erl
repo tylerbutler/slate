@@ -3,7 +3,39 @@
          checkpoint/0, resume/1, last_writer/0, opening_owner/1,
          await_queued/1, close_attempts/0, assert_no_protocol_leaks/0,
          close/1, insert/2, delete_key/2, open_exclusive_set/3, ensure_loaded/0,
-         capture_output/1, capture_error/1]).
+         capture_output/1, capture_error/1, assert_caller_sort/1]).
+
+assert_caller_sort(Run) ->
+    Caller = self(),
+    Tracer = spawn(fun() -> count_sorts(Caller, 0) end),
+    Session = trace:session_create(dotes_listing_sort, Tracer, []),
+    try
+        {module, 'gleam@list'} = code:ensure_loaded('gleam@list'),
+        1 = trace:function(Session, {'gleam@list', sort, 2}, true, [local]),
+        1 = trace:process(Session, Caller, true, [call]),
+        Result = Run(),
+        Delivered = trace:delivered(Session, Caller),
+        receive {trace_delivered, Caller, Delivered} -> ok
+        after 5000 -> error(sort_trace_not_delivered)
+        end,
+        Reference = make_ref(),
+        Tracer ! {count, Reference},
+        receive {Reference, Count} -> 1 = Count
+        after 5000 -> error(sort_trace_not_counted)
+        end,
+        Result
+    after
+        trace:session_destroy(Session),
+        exit(Tracer, kill)
+    end.
+
+count_sorts(Caller, Count) ->
+    receive
+        {trace, Caller, call, {'gleam@list', sort, _Arguments}} ->
+            count_sorts(Caller, Count + 1);
+        {count, Reference} ->
+            Caller ! {Reference, Count}
+    end.
 
 %% Test-only BEAM rewriting, following the root exclusive-session fixtures.
 %% Each installation runs in its own disposable VM. No production debug hooks,

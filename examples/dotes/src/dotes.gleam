@@ -97,7 +97,7 @@ fn command_save(first: String, second: String) -> Result(Nil, List(String)) {
 
 fn command_list() -> Result(Nil, List(String)) {
   with_store(fn(store) {
-    case store.list_notes(store) {
+    case store.list_note_summaries(store) {
       Ok(listing) -> {
         case listing.notes, listing.decode_errors {
           [], [] ->

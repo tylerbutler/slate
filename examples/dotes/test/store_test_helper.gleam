@@ -126,6 +126,9 @@ pub fn close_attempts() -> List(String)
 @external(erlang, "store_test_ffi", "assert_no_protocol_leaks")
 pub fn assert_no_protocol_leaks() -> Nil
 
+@external(erlang, "store_test_ffi", "assert_caller_sort")
+pub fn assert_caller_sort(run: fn() -> value) -> value
+
 @external(erlang, "store_test_ffi", "capture_output")
 pub fn capture_output(run: fn() -> Nil) -> String
 

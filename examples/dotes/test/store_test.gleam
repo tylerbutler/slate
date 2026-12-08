@@ -14,6 +14,57 @@ import slate/exclusive
 import slate/set
 import store_test_helper as helper
 
+pub fn list_summaries_project_during_fold_and_sort_in_caller_test() {
+  use client, _path <- helper.with_store
+  assert store.list_note_summaries(client) == Ok(store.NoteListing([], []))
+  let body = string.repeat("full note body\n", 1024)
+  let expected =
+    list.repeat(Nil, 32)
+    |> list.map(fn(_) {
+      let assert Ok(id) = store.create_note(client, "title", body)
+      let assert Ok(note) = store.get_note(client, id)
+      #(id, store.NoteSummary(note.title, note.created_at))
+    })
+  let assert Ok(listing) =
+    helper.assert_caller_sort(fn() { store.list_note_summaries(client) })
+  assert listing.notes == expected
+  assert listing.decode_errors == []
+  assert store.listing_warning(listing) == None
+  let assert Ok(full) =
+    helper.assert_caller_sort(fn() { store.list_notes(client) })
+  assert list.map(full.notes, fn(pair) { pair.0 })
+    == list.map(expected, fn(pair) { pair.0 })
+  list.each(full.notes, fn(pair) {
+    let #(id, note) = pair
+    assert note.body == body
+    let assert Ok(detail) = store.get_detail(client, id)
+    assert detail.note == note
+  })
+}
+
+pub fn list_summaries_preserve_malformed_record_diagnostics_test() {
+  use client, _path <- helper.with_malformed_note
+  let assert Ok(3) = store.create_note(client, "third", "third body")
+  let assert Ok(full) = store.list_notes(client)
+  let assert Ok(listing) = store.list_note_summaries(client)
+  assert listing.notes
+    == list.map(full.notes, fn(pair) {
+      let #(id, note) = pair
+      #(id, store.NoteSummary(note.title, note.created_at))
+    })
+  assert list.map(listing.notes, fn(pair) { pair.0 }) == [1, 3]
+  let assert [[_, ..]] = listing.decode_errors
+  assert listing.decode_errors == full.decode_errors
+  assert store.listing_warning(listing) == store.listing_warning(full)
+  let assert Ok(Nil) = store.delete_note(client, 1)
+  let assert Ok(Nil) = store.delete_note(client, 3)
+  let assert Ok(store.NoteListing([], errors)) =
+    store.list_note_summaries(client)
+  assert errors == full.decode_errors
+  let assert Ok(Nil) = store.delete_note(client, 2)
+  assert store.list_note_summaries(client) == Ok(store.NoteListing([], []))
+}
+
 pub fn list_notes_keeps_readable_records_and_reports_each_failure_test() {
   use client, _path <- helper.with_malformed_note
   let assert Ok(3) = store.create_note(client, "third", "body")
@@ -167,6 +218,7 @@ pub fn busy_and_persistence_test() {
   let assert Error(store.OwnerStopped(_)) = store.close(client)
   let assert Error(store.OwnerStopped(_)) = store.get_note(client, 1)
   let assert Error(store.OwnerStopped(_)) = store.list_notes(client)
+  let assert Error(store.OwnerStopped(_)) = store.list_note_summaries(client)
   let assert Ok(next) = store.open_in(path)
   let assert Ok(note) = store.get_note(next, 1)
   assert note.body == "body"
