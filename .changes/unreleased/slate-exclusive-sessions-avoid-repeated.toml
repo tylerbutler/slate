@@ -1,9 +1,0 @@
-package = "slate"
-kind = "Performance"
-body = '''
-#### Exclusive sessions do less work when acquiring and releasing locks.
-
-After the native lock library loads, later sessions skip platform
-detection and library loading. While the operating system unlocks and
-closes a file, Slate can acquire or release locks on other files.
-'''

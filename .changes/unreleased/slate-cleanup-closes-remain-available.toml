@@ -1,8 +1,0 @@
-package = "slate"
-kind = "Fixed"
-body = '''
-#### You can still close open tables after a coordination failure.
-
-If Slate's coordination service stops, `close` still attempts DETS
-cleanup instead of stopping before it reaches DETS.
-'''

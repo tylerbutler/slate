@@ -1,8 +1,0 @@
-package = "slate"
-kind = "Fixed"
-body = '''
-#### A rejected `delete_all` leaves the read-only handle usable.
-
-After `delete_all` returns `AccessDenied`, you can read the original data
-and close the same set, bag, or duplicate bag handle.
-'''
