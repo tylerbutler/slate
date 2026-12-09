@@ -19,9 +19,9 @@ runs:
         path: |
           build/packages
           ~/.cache/gleam
-        key: gleam-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}
+        key: gleam-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_ERLANG_VERSION || 'default' }}-${{ hashFiles('gleam.toml', 'manifest.toml') }}
         restore-keys: |
-          gleam-${{ runner.os }}-${{ runner.arch }}-
+          gleam-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_ERLANG_VERSION || 'default' }}-
 
     - name: Download dependencies
       shell: bash

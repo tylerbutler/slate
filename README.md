@@ -50,7 +50,7 @@ See [Limitations](#limitations).
 gleam add slate
 ```
 
-slate requires Gleam 1.14+ and OTP 26+. For native components, source builds,
+slate requires Gleam 1.14+ and OTP 28+. CI covers OTP 28 and 29. For native components, source builds,
 and escript delivery, see the [installation guide](https://slate.tylerbutler.com/installation/).
 
 ## Usage
