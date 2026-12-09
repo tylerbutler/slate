@@ -14,4 +14,4 @@ runs:
       with:
         install_args: ${{ inputs.tools }}
         # Cargo tools must rebuild when the native Rust toolchain changes.
-        cache_key_prefix: mise-native-${{ hashFiles('priv/slate_lock/source/rust-toolchain.toml') }}
+        cache_key_prefix: mise-native-${{ env.MISE_ERLANG_VERSION || 'default' }}-${{ hashFiles('priv/slate_lock/source/rust-toolchain.toml') }}

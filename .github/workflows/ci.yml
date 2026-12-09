@@ -85,6 +85,47 @@ jobs:
         with:
           cache: ${{ inputs.revision == '' }}
 
+      - name: Verify OTP 29 runtime
+        run: |
+          mise current erlang
+          erl -noshell -eval '"29" = erlang:system_info(otp_release), io:put_chars(erlang:system_info(system_version)), halt().'
+
+      - name: Check workspace
+        run: trellis doctor --format github
+
+      - name: Check formatting
+        run: just format-check
+
+      - name: Type check
+        run: just check
+
+      - name: Build (warnings as errors)
+        run: trellis run build --strict
+
+      - name: Run tests
+        run: just test
+
+  test-otp28:
+    runs-on: ubuntu-latest
+    name: Test (OTP 28)
+    env:
+      MISE_ERLANG_VERSION: "28.5.0.5"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.revision == '' }}
+
+      - name: Verify OTP 28 runtime
+        run: |
+          mise current erlang
+          erl -noshell -eval '"28" = erlang:system_info(otp_release), io:put_chars(erlang:system_info(system_version)), halt().'
+
       - name: Check workspace
         run: trellis doctor --format github
 
@@ -304,7 +345,7 @@ jobs:
 
   attest:
     name: Build attestations
-    needs: [test, native, hex-package, windows-package, docs]
+    needs: [test, test-otp28, native, hex-package, windows-package, docs]
     if: >-
       (github.ref == 'refs/heads/main' &&
        (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||

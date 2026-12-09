@@ -25,6 +25,13 @@ The shared `.github/actions/setup-mise` action installs and caches these tools.
 CI and publish jobs install all configured tools; PR and release jobs install
 only Node.js or Trellis as needed.
 
+Slate supports OTP 28 and later. CI runs the existing workspace checks on the
+OTP 29 development pin and on OTP 28.5.0.5. The minimum-version job sets
+`MISE_ERLANG_VERSION` for tool installation and command execution; tool and
+dependency caches use separate keys for that override. Release attestations
+require both runtime checks. To run the minimum-version checks locally, use
+`MISE_ERLANG_VERSION=28.5.0.5 mise exec -- just ci`.
+
 The GitHub tools specify exact release assets and SHA-256 checksums for all
 five CI platforms in `.mise.toml`. Review asset names and digests from the
 upstream release when updating a version. Mise verifies these checksums
@@ -390,9 +397,9 @@ GitHub Release assets keep the filenames `slate-gleam.cdx.json` and
 `slate-native.cdx.json`.
 
 Both tools are pinned development tools in `.mise.toml`; neither adds a runtime
-or Hex dependency. Slate uses licence_audit's native
-distribution includes OTP and supports Slate's OTP 27 host; the escript requires
-OTP 28. The reproducible Gleam command needs checksum-verified package metadata
+or Hex dependency. Slate uses licence_audit's native distribution, which
+includes its own OTP runtime; the escript requires OTP 28. The reproducible
+Gleam command needs checksum-verified package metadata
 and fails if that metadata is unavailable. It does not scan the dotes example's
 local path dependency. Syft scans only `priv/slate_lock/source`, not a container
 or a vulnerability service. Its inventory does not assert downloaded Rust crate
