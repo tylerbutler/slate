@@ -11,14 +11,14 @@ LC_ALL = "en_US.UTF-8"
 
 # Exact release assets and GitHub-provided digests for the five CI platforms.
 [tools."github:tylerbutler/trellis"]
-version = "1.8.0"
+version = "1.8.2"
 
 [tools."github:tylerbutler/trellis".platforms]
-linux-x64 = { asset_pattern = "trellis-gleam-x86_64-unknown-linux-gnu.tar.xz", checksum = "sha256:341ab1f1b1c3e57291d5fa440dfbd2fc1fd9f4a157c9184046f350e74da1b0a3" }
-linux-arm64 = { asset_pattern = "trellis-gleam-aarch64-unknown-linux-gnu.tar.xz", checksum = "sha256:1d1a6982c3a5ded74aaed93241a51c4723f20cd39334287c9342e54a234c2a4b" }
-macos-x64 = { asset_pattern = "trellis-gleam-x86_64-apple-darwin.tar.xz", checksum = "sha256:83287de176504576610b78e51f5da4a75d9490b971fabb3ecfc0a2aff97c1bd4" }
-macos-arm64 = { asset_pattern = "trellis-gleam-aarch64-apple-darwin.tar.xz", checksum = "sha256:a4aab33d0f2846b2e473db25d455b4048d11c80da7b9720cac04db83f7476431" }
-windows-x64 = { asset_pattern = "trellis-gleam-x86_64-pc-windows-msvc.zip", checksum = "sha256:d5c9bb51af3a00134dc68da48d7605dd3416b6496ac2e70b2e1a84eb96a827ca" }
+linux-x64 = { asset_pattern = "trellis-gleam-x86_64-unknown-linux-gnu.tar.xz", checksum = "sha256:c1558472913d472ffcbcf3de4ff7155873cfc0a40fd8d3bc44f9d81909d8c2ce" }
+linux-arm64 = { asset_pattern = "trellis-gleam-aarch64-unknown-linux-gnu.tar.xz", checksum = "sha256:16b128bfbdcd19ebe10469855c7a2076fdb934a4aff104f8fd5069bb44f33624" }
+macos-x64 = { asset_pattern = "trellis-gleam-x86_64-apple-darwin.tar.xz", checksum = "sha256:1db863e3eb7ab027a679a2655e9efbf0a27d567170708ee361c50bc13bf25d4f" }
+macos-arm64 = { asset_pattern = "trellis-gleam-aarch64-apple-darwin.tar.xz", checksum = "sha256:3f7494e5775c47f9d36ff742cab52e18bcae15be590420520058c35bafd42bfc" }
+windows-x64 = { asset_pattern = "trellis-gleam-x86_64-pc-windows-msvc.zip", checksum = "sha256:ec198715e1ffe247cbfbe843712e134e2a9a94fa3c8f3bef2902794c154c6138" }
 
 [tools."github:tylerbutler/licence_audit"]
 version = "1.0.0-rc.2"
