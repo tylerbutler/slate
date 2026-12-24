@@ -208,6 +208,13 @@ Lookups do not keep insertion order, and a duplicate bag does not enforce
 append-only access. To reconstruct the order of events, store a timestamp or
 sequence number with each value.
 
+### Unicode filenames
+
+Paths use the Unicode filename as written, for both ordinary opens and exclusive
+sessions. Older ordinary opens could create a different filename for a non-ASCII
+path. There is no fallback to that old name. Before you upgrade an application
+that uses such paths, follow the [Unicode filename migration guide](docs/unicode-filename-migration.md).
+
 ### Exclusive sessions across CLI processes
 
 Up to this point, only one VM uses each file. Now think of a CLI that keeps a

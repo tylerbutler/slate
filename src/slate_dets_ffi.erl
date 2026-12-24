@@ -168,7 +168,10 @@ access_value(read_write) -> read_write;
 access_value(read_only) -> read.
 
 canonicalize_path(Path) when is_binary(Path) ->
-    normalize_path(filename:absname(binary_to_list(Path)));
+    case filename_to_list(Path) of
+        {ok, Filename} -> canonicalize_path(Filename);
+        {error, Encoding} -> erlang:error({filename_encoding, Path, Encoding})
+    end;
 canonicalize_path(Path) when is_list(Path) ->
     normalize_path(filename:absname(Path)).
 
@@ -247,7 +250,7 @@ allocate_table_name(CanonicalPath, Start, Attempts) ->
     end.
 
 %% Private Erlang identity boundary, also used by lifetime fences. Decode
-%% valid Unicode, unlike the intentionally byte-list legacy open input.
+%% valid Unicode consistently with incoming Gleam paths.
 %% Foreign binaries can be raw OS filenames: keep them binary so filename
 %% operations do not re-encode bytes as code points. Invalid lists have no
 %% Unicode filename identity; retain the input and conversion diagnostic.
@@ -579,12 +582,17 @@ info_integer(Name, Item) ->
 %% ── Utilities ───────────────────────────────────────────────────────────
 
 is_dets_file(Path) ->
-    try dets:is_dets_file(binary_to_list(Path)) of
-        true -> {ok, true};
-        false -> {ok, false};
-        {error, Reason} -> {error, translate_error(Reason)}
-    catch
-        _:Reason -> {error, translate_error(Reason)}
+    case filename_to_list(Path) of
+        {ok, Filename} ->
+            try dets:is_dets_file(Filename) of
+                true -> {ok, true};
+                false -> {ok, false};
+                {error, Reason} -> {error, translate_error(Reason)}
+            catch
+                _:Reason -> {error, translate_error(Reason)}
+            end;
+        {error, Encoding} ->
+            {error, unexpected_error({filename_encoding, Path, Encoding})}
     end.
 
 update_counter(Name, Key, Increment) ->
@@ -732,7 +740,7 @@ contextual_file_error(_Kind, Path, Reason) ->
 contextual_error(Kind, Path, Reason) ->
     {Kind, {file_error_context, Path, format_reason(Reason)}}.
 
-%% OTP reports Unicode code points, even when open received a legacy byte list.
+%% OTP reports filenames as Unicode code points or UTF-8 binaries.
 filename_to_utf8(Path) ->
     case filename_to_binary(Path) of
         {ok, Filename} -> {ok, Filename};

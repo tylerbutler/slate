@@ -67,7 +67,8 @@ pub fn duplicate_bag_info_path_test() -> Nil {
 }
 
 pub fn set_info_unicode_path_test() -> Nil {
-  let filename = "test_path_\u{e9}_\u{1f4be}.dets"
+  // OTP's Windows filename-list encoder accepts BMP code points only.
+  let filename = "test_path_\u{e9}_\u{4e2d}.dets"
   let assert Ok(Nil) =
     set.with_table(
       filename,
@@ -123,7 +124,6 @@ fn check_path(
   assert read_only_info.object_count == 0
   assert read_only_info.file_size > 0
   let assert Ok(Nil) = close(read_only_table)
-  // Match the byte-list filename convention used by open.
   let assert Ok(Nil) = delete_file(actual_path)
   Nil
 }
