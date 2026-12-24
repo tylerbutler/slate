@@ -278,6 +278,9 @@ await_down(Pid) ->
     after demonitor(Ref, [flush])
     end.
 
+%% Invalid lists never enter the identity registry. Do not pass the diagnostic
+%% tuple to find/1: it now observes a real filename's device/inode first.
+await_release({invalid_filename, _, _}, _Deadline) -> ok;
 await_release(Path, Deadline) ->
     case slate_dets_lifetime:find(Path) of
         error -> ok;

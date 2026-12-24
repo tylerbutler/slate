@@ -57,7 +57,7 @@ concurrent_cold_start() ->
     ok = sys:suspend(Sup),
     Parent = self(),
     Workers = [spawn_monitor(fun() ->
-        error = slate_dets_lifetime:find({cold, I}),
+        error = slate_dets_lifetime:find("test_lifetime_cold_" ++ integer_to_list(I)),
         Parent ! {started, self()}
     end) || I <- lists:seq(1, 24)],
     try
@@ -79,7 +79,7 @@ concurrent_cold_start() ->
             supervisor:get_childspec(Sup, slate_dets_lifetime),
         {links, [Sup]} = process_info(Server, links),
         {monitors, []} = process_info(Server, monitors),
-        {state, Empty, Empty, Empty, Empty} = sys:get_state(Server),
+        {state, Empty, Empty, Empty, Empty, Empty} = sys:get_state(Server),
         0 = map_size(Empty)
     after
         ok = sys:resume(Sup),
@@ -89,7 +89,7 @@ concurrent_cold_start() ->
 starting_caller_death() ->
     Sup = whereis(kernel_safe_sup),
     ok = sys:suspend(Sup),
-    {Pid, Ref} = spawn_monitor(fun() -> slate_dets_lifetime:find(cold) end),
+    {Pid, Ref} = spawn_monitor(fun() -> slate_dets_lifetime:find("test_lifetime_cold") end),
     try
         %% Kill the ONLY caller after its real start_child is enqueued.
         %% No surviving caller may publish a missing marker on its behalf.
@@ -104,7 +104,7 @@ starting_caller_death() ->
         Server = persistent_term:get(slate_dets_lifetime),
         {links, [Sup]} = process_info(Server, links),
         {monitors, []} = process_info(Server, monitors),
-        error = slate_dets_lifetime:find(cold)
+        error = slate_dets_lifetime:find("test_lifetime_cold")
     after
         ok = sys:resume(Sup),
         demonitor(Ref, [flush]),
@@ -114,19 +114,21 @@ starting_caller_death() ->
 service_loss() ->
     Server = whereis(slate_dets_lifetime),
     Sup = whereis(kernel_safe_sup),
+    Path = filename:absname("test_lifetime_reserved_" ++
+        integer_to_list(erlang:unique_integer([positive, monotonic]))),
     %% Retain real reservation evidence when the generation is lost.
     {ok, Token, reserved_name, []} =
-        slate_dets_lifetime:begin_open(reserved_path, reserved_name),
+        slate_dets_lifetime:begin_open(Path, reserved_name),
     ok = slate_dets_lifetime:opened(Token, self()),
-    {ok, reserved_name} = slate_dets_lifetime:find(reserved_path),
+    {ok, reserved_name} = slate_dets_lifetime:find(Path),
     ok = sys:suspend(Server),
     Parent = self(),
     Workers = [spawn_monitor(fun() ->
-        assert_unavailable(fun() -> slate_dets_lifetime:find(reserved_path) end),
+        assert_unavailable(fun() -> slate_dets_lifetime:find(Path) end),
         Parent ! {failed_closed, self()}
     end) || _ <- lists:seq(1, 24)],
     try
-        [await_call(Server, Pid, {find, reserved_path}) || {Pid, _} <- Workers],
+        [await_call(Server, Pid, {find, Path, none}) || {Pid, _} <- Workers],
         ok = sys:suspend(Sup),
         Ref = monitor(process, Server),
         exit(Server, kill),
@@ -153,7 +155,7 @@ service_loss() ->
              after 5000 -> error({service_loss_timeout, Pid})
              end || {Pid, _} <- Workers],
             assert_unavailable(fun() ->
-                slate_dets_lifetime:begin_open(reserved_path, replacement_name)
+                slate_dets_lifetime:begin_open(Path, replacement_name)
             end),
             Server = persistent_term:get(slate_dets_lifetime),
             undefined = whereis(slate_dets_lifetime),
@@ -174,7 +176,9 @@ startup_errors() ->
     Sup = whereis(kernel_safe_sup),
     true = unregister(kernel_safe_sup),
     try
-        {noproc, _} = assert_unavailable(fun() -> slate_dets_lifetime:find(cold) end),
+        {noproc, _} = assert_unavailable(fun() ->
+            slate_dets_lifetime:find("test_lifetime_cold")
+        end),
         lists:foreach(fun(Mode) ->
             {Stub, Ref} = spawn_monitor(fun() ->
                 receive
@@ -187,7 +191,9 @@ startup_errors() ->
             end),
             true = register(kernel_safe_sup, Stub),
             try
-                Reason = assert_unavailable(fun() -> slate_dets_lifetime:find(cold) end),
+                Reason = assert_unavailable(fun() ->
+                    slate_dets_lifetime:find("test_lifetime_cold")
+                end),
                 case Mode of
                     exit -> {expected_supervisor_exit, _} = Reason;
                     reply -> expected_start_error = Reason
@@ -250,7 +256,8 @@ join_if_alive(Pid) ->
     cleanup(Pid, Ref).
 
 %% Bounded manual benchmark, run in a fresh VM for each sample. Identical
-%% barrier and 24 synchronous find calls for cold and warm; no DETS/file work.
+%% barrier and 24 synchronous find calls for cold and warm. Each call observes
+%% filename identity; neither mode opens a DETS table.
 measure() ->
     undefined = persistent_term:get(slate_dets_lifetime, undefined),
     [measure(Mode) || Mode <- [cold, warm]],
@@ -262,7 +269,7 @@ measure(Mode) ->
         Parent ! {ready, self()},
         receive go -> ok end,
         Start = erlang:monotonic_time(microsecond),
-        error = slate_dets_lifetime:find(measurement),
+        error = slate_dets_lifetime:find("test_lifetime_measurement"),
         Parent ! {elapsed, self(), erlang:monotonic_time(microsecond) - Start}
     end) || _ <- lists:seq(1, 24)],
     try
