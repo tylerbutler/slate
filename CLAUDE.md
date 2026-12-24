@@ -147,7 +147,7 @@ use `--workers`.
 ## Tool Versions
 
 Managed via mise with `.mise.toml` as the source of truth for local setup and CI:
-- Erlang 27.2.1
+- Erlang 29.1.2 (OTP 28 minimum; CI covers OTP 28 and 29)
 - Gleam 1.19.1
 - just 1.38.0
 - Node.js 22

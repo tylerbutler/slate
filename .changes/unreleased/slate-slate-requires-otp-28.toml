@@ -1,0 +1,6 @@
+package = "slate"
+kind = "Breaking"
+body = """
+#### Slate requires OTP 28 or later.
+
+Upgrade applications running OTP 26 or 27 to OTP 28 or 29 before adopting the next major release of Slate. CI covers both supported OTP series. The Erlang-only target, public functions, and stored data format are unchanged."""
