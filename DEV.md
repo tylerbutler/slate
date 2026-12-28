@@ -433,6 +433,8 @@ After the published Hex SBOM comparison, the workflow checks
 It requires HTTP 200 without redirects and the generated page title for that
 exact Slate version. Missing docs, a different version, redirects, and HTTP or
 network failures stop publication before tagging or GitHub Release finalization.
+HexDocs needs some seconds to serve a new version, so the check retries HTTP 404
+for five minutes. It does not retry other failures.
 This check also runs during recovery when Trellis skips an existing Hex package.
 The workflow does not upload docs or replace the package. If the check fails,
 restore the missing docs from the approved release revision before retrying
