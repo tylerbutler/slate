@@ -225,6 +225,19 @@ test("evidence is accepted from the run heads GitHub reports for merges and reco
   }
 });
 
+test("steps that push have git credentials, because checkouts keep none", () => {
+  const workflow = readFileSync(".github/workflows/release.yml", "utf8");
+  assert.doesNotMatch(workflow, /persist-credentials: true/);
+  const steps = workflow.split(/\n      - /);
+  for (const command of [/trellis tag create/, /trellis "\$\{args\[@\]\}"/]) {
+    const pushing = steps.filter(step => command.test(step));
+    assert.equal(pushing.length, 1, String(command));
+    assert.match(pushing[0], /GH_TOKEN:/);
+    const setup = pushing[0].indexOf("gh auth setup-git");
+    assert.ok(setup >= 0 && setup < pushing[0].search(command), String(command));
+  }
+});
+
 test("release policy loads from the workflow commit, not the commit being released", () => {
   const ci = readFileSync(".github/workflows/ci.yml", "utf8");
   const policy = ci.split("- name: Checkout release verification policy\n")[1].split("- name:")[0];
@@ -253,10 +266,10 @@ test("HexDocs verification requires the exact package and version over successfu
     assert.equal(url, "https://slate.hexdocs.pm/2.2.2/index.html");
     return fetch(`http://127.0.0.1:${server.address().port}/2.2.2/index.html`, options);
   };
-  await verifyHexDocs("2.2.2", { fetch: fetchDocs });
+  await verifyHexDocs("2.2.2", { fetch: fetchDocs, attempts: 1 });
   for (const code of [404, 403, 429, 500, 301, 302, 307, 308]) {
     status = code;
-    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs }),
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs, attempts: 1 }),
       new RegExp(`slate v2\\.2\\.2.*https://slate\\.hexdocs\\.pm/2\\.2\\.2/index\\.html.*do not tag.*HTTP ${code}`));
   }
   status = 200;
@@ -267,9 +280,36 @@ test("HexDocs verification requires the exact package and version over successfu
     "<html>Not found</html>",
   ]) {
     body = page;
-    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs }), /page does not identify the exact package and version/);
+    await assert.rejects(verifyHexDocs("2.2.2", { fetch: fetchDocs, attempts: 1 }), /page does not identify the exact package and version/);
   }
   assert.equal(requests, 13);
+});
+
+test("HexDocs verification waits for new documentation, but only while it is missing", async () => {
+  const page = "<title>slate \u00b7 v2.2.2</title>";
+  const run = async (statuses, body = page) => {
+    let requests = 0;
+    const waits = [];
+    const result = await verifyHexDocs("2.2.2", {
+      fetch: async () => {
+        const status = statuses[Math.min(requests++, statuses.length - 1)];
+        return { status, text: async () => body };
+      },
+      wait: async ms => { waits.push(ms); },
+    }).then(() => "verified", error => error.message);
+    return { result, requests, waits };
+  };
+  const late = await run([404, 404, 200]);
+  assert.equal(late.result, "verified");
+  assert.equal(late.requests, 3);
+
+  const missing = await run([404]);
+  assert.match(missing.result, /do not tag.*HTTP 404/);
+  const total = missing.waits.reduce((sum, ms) => sum + ms, 0);
+  assert.ok(total >= 120_000 && total <= 600_000, `waited ${total} ms`);
+
+  for (const status of [403, 500, 301]) assert.equal((await run([status])).requests, 1);
+  assert.equal((await run([200], "<title>slate \u00b7 v2.2.3</title>")).requests, 1);
 });
 
 test("HexDocs verification rejects invalid versions, network failures, and interrupted bodies", async () => {

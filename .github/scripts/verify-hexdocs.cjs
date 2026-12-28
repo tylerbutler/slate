@@ -1,4 +1,10 @@
-async function verifyHexDocs(version, { fetch = globalThis.fetch } = {}) {
+const { setTimeout: sleep } = require("node:timers/promises");
+
+// HexDocs serves a new version some seconds after Hex accepts it, so a 404 is
+// retried for five minutes. Every other result is final.
+async function verifyHexDocs(version, {
+  fetch = globalThis.fetch, wait = sleep, attempts = 31, delay = 10_000,
+} = {}) {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version || "")) {
     throw new Error("Expected an exact release version for HexDocs verification.");
   }
@@ -6,11 +12,15 @@ async function verifyHexDocs(version, { fetch = globalThis.fetch } = {}) {
   const failure = `HexDocs for slate v${version} not verified at ${url}; do not tag or finalize the GitHub Release`;
   let response;
   let html;
-  try {
-    response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
-    if (response.status === 200) html = await response.text();
-  } catch (error) {
-    throw new Error(`${failure}: ${error.message}`, { cause: error });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+      if (response.status === 200) html = await response.text();
+    } catch (error) {
+      throw new Error(`${failure}: ${error.message}`, { cause: error });
+    }
+    if (response.status !== 404 || attempt >= attempts) break;
+    await wait(delay);
   }
   if (response.status !== 200) {
     throw new Error(`${failure}: HTTP ${response.status}. Exact-version documentation must be available before recovery can complete.`);
