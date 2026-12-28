@@ -100,6 +100,9 @@ jobs:
       - name: Run tests
         run: just test
 
+      - name: Check release policy
+        run: just release-check
+
   native:
     name: Native (${{ matrix.target }})
     needs: native-scope
@@ -357,7 +360,7 @@ jobs:
         if: inputs.revision != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
         with:
-          ref: ${{ inputs.revision || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Record or retain original SBOM qualification
         if: inputs.revision != ''

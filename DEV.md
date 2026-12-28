@@ -519,6 +519,8 @@ Do not replace an approved candidate with an unrelated target.
 The `trellis/release` status on the merge revision records pending, failed, or
 completed publication. Pending or failed releases block new preparation.
 Recover with the original PR number, or rerun the original merge workflow.
+A recovery request uses `release.cjs` from current main, so a fix to that policy
+applies to an older release. A rerun uses the original workflow and its policy.
 Recovery reruns qualification at that revision, skips an already published Hex
 version, and reconciles tags/releases and the original SBOM assets. It records
 completion only after Hex, tagging, and both matching attachments succeed.

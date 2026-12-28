@@ -11,6 +11,7 @@ const { verifyHexDocs } = require("../../.github/scripts/verify-hexdocs.cjs");
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
+const PR_HEAD = "d".repeat(40);
 const DIGEST = "c".repeat(64);
 const marker = {
   context: "trellis/sbom-qualification", state: "success",
@@ -47,8 +48,8 @@ function fixture(options = {}) {
           } };
         },
         getWorkflowRun: async () => ({ data: {
-          id: 42, path: ".github/workflows/release.yml", head_sha: SHA,
-          repository: { full_name: "test/slate" }, event: "workflow_dispatch", ...options.run,
+          id: 42, path: ".github/workflows/release.yml", head_sha: PR_HEAD,
+          repository: { full_name: "test/slate" }, event: "pull_request", ...options.run,
         } }),
       },
       repos: {
@@ -207,17 +208,30 @@ test("publication cannot appoint replacement evidence, and failed Hex lookups bl
   }
 });
 
-test("marker run revision must match before reservation, recording, or publication", async () => {
-  for (const head_sha of [OTHER, undefined]) {
-    for (const operation of [begin, qualification, verify]) {
-      const f = fixture({ statuses: [marker], run: { head_sha } });
-      await assert.rejects(operation(f), /marker run does not match/);
-      assert.equal(f.writes.length, 0);
-    }
-    const f = fixture({ hexError: 404, run: { head_sha } });
-    await assert.rejects(qualification(f), /marker run does not match/);
-    assert.equal(f.writes.length, 0);
+test("evidence is accepted from the run heads GitHub reports for merges and recovery", async () => {
+  for (const run of [
+    { event: "pull_request", head_sha: PR_HEAD }, // Merge: the PR's last commit.
+    { event: "workflow_dispatch", head_sha: OTHER }, // Recovery: the current main commit.
+  ]) {
+    const first = fixture({ hexError: 404, run });
+    assert.deepEqual(await qualification(first), { id: "7", digest: DIGEST });
+    assert.deepEqual(first.writes.map(item => [item.sha, item.context, item.description, item.target_url]),
+      [[SHA, marker.context, marker.description, marker.target_url]]);
+    const recorded = fixture({ statuses: [marker], run });
+    await qualification(recorded);
+    await verify(recorded);
+    assert.equal(recorded.writes.length, 0);
+    assert.equal((await begin(recorded)).canonical_sbom_id, "7");
   }
+});
+
+test("release policy loads from the workflow commit, not the commit being released", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  const policy = ci.split("- name: Checkout release verification policy\n")[1].split("- name:")[0];
+  assert.match(policy, /ref: \$\{\{ github\.sha \}\}/);
+  const publish = readFileSync(".github/workflows/release.yml", "utf8").split("\n  publish:\n")[1].split("\n  complete:\n")[0];
+  assert.match(publish, /git show "\$GITHUB_SHA:\.github\/scripts\/release\.cjs" > "\$RUNNER_TEMP\/release\.cjs"/);
+  assert.doesNotMatch(publish, /require\('\.\/\.github\/scripts\/release\.cjs'\)/);
 });
 
 test("HexDocs verification requires the exact package and version over successful HTTP without redirects", async t => {
