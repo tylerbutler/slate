@@ -396,8 +396,13 @@ OTP 28. The reproducible Gleam command needs checksum-verified package metadata
 and fails if that metadata is unavailable. It does not scan the dotes example's
 local path dependency. Syft scans only `priv/slate_lock/source`, not a container
 or a vulnerability service. Its inventory does not assert downloaded Rust crate
-hashes; the Cargo.lock hash binds the locked checksums. Its timestamp and serial
-metadata can change between generations.
+hashes; the Cargo.lock hash binds the locked checksums.
+
+Both documents are reproducible: the same commit and tool versions give the same
+bytes. Their timestamps are the commit time and their serial numbers are content
+hashes. Syft has no option for this, so `just sbom` runs
+`.github/scripts/normalize-sbom.cjs` on its output. Generation needs a Git
+checkout.
 
 Release verification creates detached signed GitHub attestations for both
 documents; the JSON files contain no embedded signatures. Its final step records

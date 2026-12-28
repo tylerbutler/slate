@@ -53,11 +53,12 @@ build: sbom-clean && sbom
 build-strict: sbom-clean && sbom
     trellis run build --strict
 
-# Generate separate Gleam and native Rust dependency inventories
+# Generate separate Gleam and native Rust dependency inventories, reproducible per commit
 sbom: sbom-clean
     mkdir -p priv/sbom
-    licence_audit sbom --reproducible --output=priv/sbom/slate-gleam.cdx.json
+    SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" licence_audit sbom --reproducible --output=priv/sbom/slate-gleam.cdx.json
     syft scan dir:priv/slate_lock/source --output cyclonedx-json@1.6=priv/sbom/slate-native.cdx.json
+    node .github/scripts/normalize-sbom.cjs priv/sbom/slate-native.cdx.json "$(git show -s --format=%ct HEAD)"
 
 # Remove local inventories before compilation or generation
 [private]
@@ -66,7 +67,7 @@ sbom-clean:
 
 # Check generated inventories against the checked-out lockfiles
 sbom-check:
-    node --test test/support/sbom_test.cjs
+    node --test test/support/normalize_sbom_test.cjs test/support/sbom_test.cjs
 
 # Compare both packaged inventories with the original qualified bytes
 [positional-arguments]

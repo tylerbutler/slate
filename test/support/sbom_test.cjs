@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
@@ -26,6 +27,14 @@ function inventory(kind) {
   }
   return { bom, graph };
 }
+
+test("both SBOMs carry the commit time, not the generation time", () => {
+  const commit = spawnSync("git", ["show", "-s", "--format=%ct", "HEAD"], { encoding: "utf8" });
+  assert.equal(commit.status, 0, commit.stderr);
+  for (const kind of ["gleam", "native"]) {
+    assert.equal(Date.parse(inventory(kind).bom.metadata.timestamp) / 1000, Number(commit.stdout), kind);
+  }
+});
 
 test("Gleam SBOM matches root identity, complete locked inventory, hashes, scopes, and graph", () => {
   const config = readFileSync("gleam.toml", "utf8");
