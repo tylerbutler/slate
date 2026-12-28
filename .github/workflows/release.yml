@@ -111,6 +111,9 @@ jobs:
         env:
           RELEASE_SHA: ${{ needs.resolve.outputs.publish_sha }}
         run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+      # Recovery must use the current policy, not the one in the older release.
+      - name: Load release policy from the workflow commit
+        run: git show "$GITHUB_SHA:.github/scripts/release.cjs" > "$RUNNER_TEMP/release.cjs"
       - name: Download and verify original qualified SBOMs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -165,7 +168,7 @@ jobs:
           SBOM_DIGEST: ${{ needs.qualify.outputs.sbom_digest }}
         with:
           script: |
-            const {verifyRelease} = require('./.github/scripts/release.cjs');
+            const {verifyRelease} = require(`${process.env.RUNNER_TEMP}/release.cjs`);
             await verifyRelease({
               github, context, sha: process.env.RELEASE_SHA, number: process.env.RELEASE_PR,
               id: process.env.SBOM_ID, digest: process.env.SBOM_DIGEST,
