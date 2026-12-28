@@ -225,6 +225,19 @@ test("evidence is accepted from the run heads GitHub reports for merges and reco
   }
 });
 
+test("steps that push have git credentials, because checkouts keep none", () => {
+  const workflow = readFileSync(".github/workflows/release.yml", "utf8");
+  assert.doesNotMatch(workflow, /persist-credentials: true/);
+  const steps = workflow.split(/\n      - /);
+  for (const command of [/trellis tag create/, /trellis "\$\{args\[@\]\}"/]) {
+    const pushing = steps.filter(step => command.test(step));
+    assert.equal(pushing.length, 1, String(command));
+    assert.match(pushing[0], /GH_TOKEN:/);
+    const setup = pushing[0].indexOf("gh auth setup-git");
+    assert.ok(setup >= 0 && setup < pushing[0].search(command), String(command));
+  }
+});
+
 test("release policy loads from the workflow commit, not the commit being released", () => {
   const ci = readFileSync(".github/workflows/ci.yml", "utf8");
   const policy = ci.split("- name: Checkout release verification policy\n")[1].split("- name:")[0];
