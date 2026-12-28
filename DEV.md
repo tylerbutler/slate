@@ -137,6 +137,8 @@ release targets. MIT is selected where the upstream license permits it.
 The generator preserves full license texts and supplemental copyright notices
 in `priv/slate_lock/licenses/THIRD_PARTY_NOTICES.txt`. Rust runtime notices
 remain separate under `licenses/rust/`; cargo-about does not collect them.
+cargo-about downloads some license texts from GitHub. The generator retries HTTP
+429 and 5xx responses for about two minutes; any other warning fails at once.
 
 After changing native dependencies, run `just native-licenses` and review the
 output before committing it. Licensing warnings and unresolved upstream texts
