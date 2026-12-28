@@ -5,27 +5,37 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
 DESTINATION = SOURCE.parent / "licenses"
+# cargo-about downloads some license texts from GitHub and does not retry.
+RETRY_DELAYS = (5, 15, 30, 60)
+UNAVAILABLE = re.compile(r"failed to send request: http status: (429|5\d\d)\b")
 
 
 def command(*args):
     generating = args[:3] == ("cargo", "about", "generate")
     if generating:
         args = args[:2] + ("--color", "never") + args[2:]
-    try:
-        result = subprocess.run(args, cwd=SOURCE, text=True, encoding="utf-8",
-                                capture_output=True)
-    except FileNotFoundError as error:
-        raise SystemExit(f"Missing tool {args[0]}: run mise install.") from error
-    diagnostics = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
-    sys.stderr.write(diagnostics)
-    result.check_returncode()
-    # --fail still permits fallback after a failed clarification.
-    if generating and "[WARN]" in diagnostics:
-        raise SystemExit("cargo-about reported licensing warnings; resolve them before generating notices.")
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            result = subprocess.run(args, cwd=SOURCE, text=True, encoding="utf-8",
+                                    capture_output=True)
+        except FileNotFoundError as error:
+            raise SystemExit(f"Missing tool {args[0]}: run mise install.") from error
+        diagnostics = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
+        sys.stderr.write(diagnostics)
+        result.check_returncode()
+        warnings = [line for line in diagnostics.splitlines() if "[WARN]" in line]
+        if not generating or not warnings:
+            break
+        # --fail still permits fallback after a failed clarification.
+        if delay is None or not all(UNAVAILABLE.search(line) for line in warnings):
+            raise SystemExit("cargo-about reported licensing warnings; resolve them before generating notices.")
+        sys.stderr.write(f"License text is temporarily unavailable; retrying in {delay} seconds.\n")
+        time.sleep(delay)
     return result.stdout
 
 

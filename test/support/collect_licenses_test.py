@@ -68,6 +68,37 @@ class NoticeTests(unittest.TestCase):
                     collector.command("cargo", "about", "generate", "--locked", "--fail")
         self.assertEqual(run.call_args.args[0][:4], ("cargo", "about", "--color", "never"))
 
+    def generate(self, *diagnostics):
+        """Run the generator with one stderr per attempt; the last one repeats."""
+        attempts = [subprocess.CompletedProcess([], 0, "{}", text) for text in diagnostics]
+        attempts += attempts[-1:] * 20
+        with patch.object(collector.subprocess, "run", side_effect=attempts) as run, \
+                patch.object(collector.time, "sleep") as sleep, \
+                patch.object(collector.sys, "stderr", io.StringIO()):
+            try:
+                outcome = collector.command("cargo", "about", "generate")
+            except SystemExit as error:
+                outcome = str(error)
+        return outcome, run.call_count, sum(call.args[0] for call in sleep.call_args_list)
+
+    def test_retries_server_errors_while_fetching_license_text(self):
+        unavailable = ("[\x1b[33mWARN\x1b[0m] failed to validate all files specified in "
+                       "clarification for crate rustler 0.38.0: unable to retrieve 'LICENSE-MIT': "
+                       "failed to send request: http status: 503\n")
+        self.assertEqual(self.generate(unavailable, unavailable, "")[:2], ("{}", 3))
+
+        outcome, attempts, waited = self.generate(unavailable)
+        self.assertIn("reported licensing warnings", outcome)
+        self.assertGreater(attempts, 2)
+        self.assertTrue(60 <= waited <= 300, waited)
+
+        mismatch = "[WARN] checksum mismatch in clarification for crate rustler 0.38.0\n"
+        missing = unavailable.replace("503", "404")
+        for diagnostics in (mismatch, missing, unavailable + mismatch):
+            outcome, attempts, _ = self.generate(diagnostics)
+            self.assertIn("reported licensing warnings", outcome)
+            self.assertEqual(attempts, 1, diagnostics)
+
     def test_rejects_missing_rendered_text_or_component(self):
         self.rendered = "- example 1.0.0\n"
         with self.assertRaisesRegex(SystemExit, "Missing rendered license text"):
